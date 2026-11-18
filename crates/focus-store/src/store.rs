@@ -21,21 +21,40 @@ pub struct FocusStore {
 
 impl FocusStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
-        if let Some(parent) = path.as_ref().parent() {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let conn = Connection::open(path.as_ref())?;
+        // Opening can succeed while the first write (the schema pass) fails:
+        // SQLite only touches the journal once it has something to write.
+        match Self::open_store(path) {
+            Ok(store) => Ok(store),
+            Err(error) if is_journal_permission_error(&error) => {
+                recover_journal_owned_by_another_account(path)?;
+                Self::open_store(path)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn open_store(path: &Path) -> Result<Self, StoreError> {
+        let conn = Self::connect(path)?;
+        let store = Self {
+            conn,
+            path: path.to_path_buf(),
+        };
+        store.migrate()?;
+        Ok(store)
+    }
+
+    fn connect(path: &Path) -> Result<Connection, StoreError> {
+        let conn = Connection::open(path)?;
         conn.execute_batch(
             "PRAGMA foreign_keys = ON;
              PRAGMA journal_mode = WAL;
              PRAGMA busy_timeout = 5000;",
         )?;
-        let store = Self {
-            conn,
-            path: path.as_ref().to_path_buf(),
-        };
-        store.migrate()?;
-        Ok(store)
+        Ok(conn)
     }
 
     pub fn default_path() -> PathBuf {
@@ -606,6 +625,87 @@ fn row_to_schedule(row: &rusqlite::Row<'_>) -> Result<Schedule, StoreError> {
     })
 }
 
+/// `data.db` → `data.db-wal`, the same naming SQLite uses for its side files.
+fn journal_path(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// True when the database is intact but this account may not write its journal.
+fn is_journal_permission_error(error: &StoreError) -> bool {
+    match error {
+        StoreError::Db(rusqlite::Error::SqliteFailure(kind, _)) => matches!(
+            kind.code,
+            rusqlite::ErrorCode::ReadOnly
+                | rusqlite::ErrorCode::PermissionDenied
+                | rusqlite::ErrorCode::CannotOpen
+        ),
+        StoreError::Io(error) => error.kind() == std::io::ErrorKind::PermissionDenied,
+        _ => false,
+    }
+}
+
+/// A WAL created by another account (an elevated run of the service) can be
+/// read but not written, and SQLite then refuses the database outright with
+/// "attempt to write a readonly database". One elevated run used to leave the
+/// app unable to open its own data for every later run under the normal user.
+///
+/// The WAL holds committed rows that are not in the database file yet, so
+/// dropping it would lose the user's rules. Instead the database and its WAL
+/// are copied somewhere writable, the copy is checkpointed to fold the WAL into
+/// the database file, and that result replaces the live database. The unusable
+/// journal files are then removed; SQLite recreates them, owned by whoever runs
+/// the app now.
+fn recover_journal_owned_by_another_account(path: &Path) -> Result<(), StoreError> {
+    let wal = journal_path(path, "-wal");
+    let shm = journal_path(path, "-shm");
+    if !wal.is_file() {
+        return Err(StoreError::Message(format!(
+            "{} is not writable and has no journal to recover",
+            path.display()
+        )));
+    }
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "focusblock-recover-{}-{}",
+        std::process::id(),
+        Utc::now().timestamp_nanos_opt().unwrap_or_default()
+    ));
+    std::fs::create_dir_all(&temp_dir)?;
+    let recovered = temp_dir.join("data.db");
+
+    let result = (|| -> Result<(), StoreError> {
+        std::fs::copy(path, &recovered)?;
+        std::fs::copy(&wal, journal_path(&recovered, "-wal"))?;
+        // Deliberately no `-shm`: SQLite rebuilds the WAL index from the WAL
+        // itself, while a copy of another process's shared memory could be
+        // read as a live lock.
+        {
+            let conn = Connection::open(&recovered)?;
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        }
+        // Stage next to the live database and rename, so the database is never
+        // observed half-copied.
+        let staged = journal_path(path, ".recovered");
+        std::fs::copy(&recovered, &staged)?;
+        std::fs::rename(&staged, path)?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    result?;
+
+    let _ = std::fs::remove_file(&wal);
+    let _ = std::fs::remove_file(&shm);
+    if wal.exists() {
+        return Err(StoreError::Message(format!(
+            "recovered the database but could not release {}; close FocusBlock and retry",
+            wal.display()
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -613,6 +713,73 @@ mod tests {
 
     fn memory_store() -> FocusStore {
         FocusStore::open(":memory:").expect("in-memory store opens")
+    }
+
+    fn temp_case_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "focusblock-store-test-{name}-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    #[test]
+    fn journal_recovery_keeps_rows_that_only_live_in_the_wal() {
+        // Reproduce the broken state: a database whose committed rows are still
+        // in the WAL (the shape an elevated run leaves behind for the next,
+        // unprivileged run of the app).
+        let source_dir = temp_case_dir("wal-source");
+        let source = source_dir.join("data.db");
+        {
+            let store = FocusStore::open(&source).expect("source opens");
+            store.add_blocklist("news.com").expect("add blocklist");
+
+            // Copy while the connection is live, so the copies really hold a hot
+            // WAL instead of a checkpointed database.
+            let copy_dir = temp_case_dir("wal-copy");
+            let copy = copy_dir.join("data.db");
+            std::fs::copy(&source, &copy).expect("copy db");
+
+            // The row is not in the database file yet: only the WAL has it, and
+            // that is exactly why recovery may not just delete the journal.
+            {
+                let db_only = FocusStore::open(&copy).expect("db-only copy opens");
+                assert!(
+                    db_only.list_blocklist().expect("list blocklist").is_empty(),
+                    "the seeded row must live in the WAL, not the database file"
+                );
+            }
+            let _ = std::fs::remove_file(journal_path(&copy, "-wal"));
+            let _ = std::fs::remove_file(journal_path(&copy, "-shm"));
+
+            std::fs::copy(journal_path(&source, "-wal"), journal_path(&copy, "-wal"))
+                .expect("copy wal");
+
+            recover_journal_owned_by_another_account(&copy).expect("recovery succeeds");
+
+            let reopened = FocusStore::open(&copy).expect("recovered database opens");
+            let domains: Vec<String> = reopened
+                .list_blocklist()
+                .expect("list blocklist")
+                .into_iter()
+                .map(|entry| entry.domain)
+                .collect();
+            assert_eq!(domains, vec!["news.com".to_string()]);
+            drop(reopened);
+            let _ = std::fs::remove_dir_all(&copy_dir);
+        }
+        let _ = std::fs::remove_dir_all(&source_dir);
+    }
+
+    #[test]
+    fn journal_recovery_refuses_to_guess_when_no_journal_exists() {
+        let dir = temp_case_dir("no-journal");
+        let path = dir.join("data.db");
+        std::fs::write(&path, b"not a database").expect("seed file");
+        assert!(recover_journal_owned_by_another_account(&path).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

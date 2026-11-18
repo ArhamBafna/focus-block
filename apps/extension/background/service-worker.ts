@@ -1167,6 +1167,27 @@ export async function syncNativePolicy(policy: NativePolicy): Promise<void> {
   });
 }
 
+/**
+ * Applies one answered policy. The one-shot query and the live channel below
+ * both go through here, so a policy can only ever be read one way.
+ */
+async function applyNativePolicyAnswer(policy: NativePolicy | null): Promise<boolean> {
+  const rawAny = policy as Record<string, unknown> | null;
+  const hasError =
+    !policy ||
+    Boolean(policy.error) ||
+    Boolean(rawAny?.message) ||
+    rawAny?.type === "err";
+
+  if (hasError) {
+    await keepMirrorBlockingThroughNativeFailure();
+    return false;
+  }
+
+  await syncNativePolicy(policy);
+  return true;
+}
+
 export async function checkNativePolicy(): Promise<boolean> {
   if (typeof chrome === "undefined" || !chrome.runtime?.sendNativeMessage) {
     return false;
@@ -1207,20 +1228,118 @@ export async function checkNativePolicy(): Promise<boolean> {
   // A failed query means "unknown", not "inactive". Extending the mirror's
   // lease keeps blocking through a transient IPC failure, bounded so a service
   // that is really gone cannot hold Chrome hostage.
-  const rawAny = policy as Record<string, unknown> | null;
-  const hasError =
-    !policy ||
-    Boolean(policy.error) ||
-    Boolean(rawAny?.message) ||
-    rawAny?.type === "err";
+  return applyNativePolicyAnswer(policy);
+}
 
-  if (hasError) {
-    await keepMirrorBlockingThroughNativeFailure();
-    return false;
+// ── Live policy channel ────────────────────────────────────────────────────────
+//
+// `sendNativeMessage` spawns a host process per question, and the worker can
+// only afford to ask on the one-minute alarm. That left a window of up to a
+// minute after the desktop app started a session where Chrome was still
+// unblocked — exactly when the user opens the site to check.
+//
+// A long-lived `connectNative` port keeps one host process alive (Chrome also
+// keeps the worker alive while it is open) and the host pushes every policy
+// change it observes, so a session start reaches the rules engine in about a
+// second. The alarm stays as the fallback for a host that is not installed.
+const ALARM_NATIVE_RECONNECT = "focus_native_reconnect";
+const NATIVE_PUSH_INTERVAL_MS = 1000;
+const NATIVE_RECONNECT_DELAY_MS = 15000;
+const NATIVE_MAX_RECONNECT_DELAY_MS = 60000;
+
+let nativePolicyPort: chrome.runtime.Port | null = null;
+/**
+ * A browser without the desktop app connected never succeeds, so retries back
+ * off and only the first failure is logged instead of one line every tick.
+ */
+let nativePortFailures = 0;
+
+/**
+ * The host answers a one-shot request with the bare policy and a push with
+ * `{type: "policy", policy}`. Both shapes carry the same object.
+ */
+export function policyFromNativeMessage(message: unknown): NativePolicy | null {
+  if (!message || typeof message !== "object") return null;
+  const record = message as Record<string, unknown>;
+  if (record.type === "policy") {
+    const policy = record.policy;
+    return policy && typeof policy === "object" ? (policy as NativePolicy) : null;
+  }
+  if (
+    typeof record.active === "boolean" ||
+    typeof record.error === "string" ||
+    record.type === "err"
+  ) {
+    return message as NativePolicy;
+  }
+  return null;
+}
+
+export function connectNativePolicyPort(): void {
+  if (nativePolicyPort) return;
+  if (typeof chrome === "undefined" || typeof chrome.runtime?.connectNative !== "function") {
+    return;
   }
 
-  await syncNativePolicy(policy);
-  return true;
+  let port: chrome.runtime.Port;
+  try {
+    port = chrome.runtime.connectNative(NATIVE_HOST_NAME);
+  } catch (error) {
+    console.warn("[FocusBlocker] native policy channel unavailable:", error);
+    return;
+  }
+  nativePolicyPort = port;
+
+  port.onMessage.addListener((message: unknown) => {
+    const policy = policyFromNativeMessage(message);
+    if (!policy) return;
+    nativePortFailures = 0;
+    void applyNativePolicyAnswer(policy).catch((error: unknown) => {
+      console.error("[FocusBlocker] pushed policy failed to apply:", error);
+    });
+  });
+
+  port.onDisconnect.addListener(() => {
+    const reason = chrome.runtime.lastError?.message;
+    if (nativePolicyPort === port) nativePolicyPort = null;
+    nativePortFailures += 1;
+    if (nativePortFailures === 1) {
+      console.warn("[FocusBlocker] native policy channel closed:", reason ?? "host exited");
+    }
+    // Chrome retires the worker soon after the port drops, so arrange a retry
+    // instead of waiting for the next alarm tick.
+    if (chrome.alarms?.create) {
+      const delay = Math.min(
+        NATIVE_RECONNECT_DELAY_MS * nativePortFailures,
+        NATIVE_MAX_RECONNECT_DELAY_MS
+      );
+      chrome.alarms.create(ALARM_NATIVE_RECONNECT, { when: Date.now() + delay });
+    }
+  });
+
+  try {
+    port.postMessage({ type: "subscribe-policy", interval_ms: NATIVE_PUSH_INTERVAL_MS });
+  } catch (error) {
+    console.warn("[FocusBlocker] could not subscribe to the native policy channel:", error);
+  }
+}
+
+/**
+ * Asks over the live channel when there is one, so the periodic lease refresh
+ * does not need to spawn a second host process, and falls back to the one-shot
+ * query when the channel could not be opened.
+ */
+export async function refreshNativePolicy(): Promise<void> {
+  if (nativePolicyPort) {
+    try {
+      nativePolicyPort.postMessage({ type: "get-active-policy" });
+      return;
+    } catch (error) {
+      console.warn("[FocusBlocker] native policy channel send failed:", error);
+      nativePolicyPort = null;
+    }
+  }
+  await checkNativePolicy();
 }
 
 // ── Event listeners & worker lifecycle ────────────────────────────────────────
@@ -1235,12 +1354,16 @@ export function ensureSyncAlarm(): void {
   });
 }
 ensureSyncAlarm();
+// Opened at module scope so a worker that was suspended reconnects the moment
+// Chrome revives it for any reason, before it handles the event that woke it.
+connectNativePolicyPort();
 
 // On install / update
 chrome.runtime.onInstalled.addListener(() => {
   console.log("[FocusBlocker] Extension installed/updated. Applying state.");
   chrome.alarms.create(ALARM_NATIVE_SYNC, { periodInMinutes: 1 });
-  void checkNativePolicy();
+  connectNativePolicyPort();
+  void refreshNativePolicy();
   void requestReconcile();
 });
 
@@ -1248,7 +1371,8 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.runtime.onStartup.addListener(() => {
   console.log("[FocusBlocker] Browser started. Applying state.");
   chrome.alarms.create(ALARM_NATIVE_SYNC, { periodInMinutes: 1 });
-  void checkNativePolicy();
+  connectNativePolicyPort();
+  void refreshNativePolicy();
   void requestReconcile();
 });
 
@@ -1279,6 +1403,11 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     void requestReconcile();
   }
   if (alarm.name === ALARM_NATIVE_SYNC) {
-    void checkNativePolicy();
+    connectNativePolicyPort();
+    void refreshNativePolicy();
+  }
+  if (alarm.name === ALARM_NATIVE_RECONNECT) {
+    connectNativePolicyPort();
+    void refreshNativePolicy();
   }
 });

@@ -7,6 +7,16 @@
  * engine was touched.
  */
 
+/** A fake long-lived native messaging port, driven by the test. */
+export interface FakeNativePort {
+  name: string;
+  messages: unknown[];
+  /** Deliver a message from the host to the worker. */
+  emitMessage(message: unknown): void;
+  /** Close the port the way a crashed or missing host does. */
+  disconnect(reason?: string): void;
+}
+
 export interface ChromeMockHandles {
   /** Backing store behind chrome.storage.local. */
   data: Map<string, unknown>;
@@ -19,6 +29,8 @@ export interface ChromeMockHandles {
   };
   createdAlarms: { name: string; info: unknown }[];
   clearedAlarms: string[];
+  /** Ports opened with chrome.runtime.connectNative, oldest first. */
+  nativePorts: FakeNativePort[];
 }
 
 export function installChromeMock(): ChromeMockHandles {
@@ -61,6 +73,8 @@ export function installChromeMock(): ChromeMockHandles {
     },
   };
 
+  const nativePorts: FakeNativePort[] = [];
+
   const chromeLike = {
     runtime: {
       id: "test-extension-id",
@@ -69,6 +83,33 @@ export function installChromeMock(): ChromeMockHandles {
       onMessage: { addListener: () => {} },
       onInstalled: { addListener: () => {} },
       onStartup: { addListener: () => {} },
+      connectNative: (name: string) => {
+        const messageListeners: ((message: unknown) => void)[] = [];
+        const disconnectListeners: (() => void)[] = [];
+        const port: FakeNativePort & {
+          postMessage(value: unknown): void;
+          onMessage: { addListener(fn: (message: unknown) => void): void };
+          onDisconnect: { addListener(fn: () => void): void };
+        } = {
+          name,
+          messages: [],
+          emitMessage(message: unknown) {
+            messageListeners.forEach((fn) => fn(message));
+          },
+          disconnect(reason?: string) {
+            chromeLike.runtime.lastError = reason ? { message: reason } : undefined;
+            disconnectListeners.forEach((fn) => fn());
+            chromeLike.runtime.lastError = undefined;
+          },
+          postMessage(value: unknown) {
+            port.messages.push(value);
+          },
+          onMessage: { addListener: (fn) => messageListeners.push(fn) },
+          onDisconnect: { addListener: (fn) => disconnectListeners.push(fn) },
+        };
+        nativePorts.push(port);
+        return port;
+      },
     },
     storage: {
       local: localArea,
@@ -112,5 +153,5 @@ export function installChromeMock(): ChromeMockHandles {
 
   (globalThis as unknown as { chrome: unknown }).chrome = chromeLike;
 
-  return { data, dnrRules, stats, createdAlarms, clearedAlarms };
+  return { data, dnrRules, stats, createdAlarms, clearedAlarms, nativePorts };
 }

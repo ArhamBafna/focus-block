@@ -8,26 +8,106 @@ mod windows_host {
     use focus_ipc::IpcClient;
     use serde::Deserialize;
     use std::io::{self, Read, Write};
+    use std::sync::mpsc::{self, RecvTimeoutError};
+    use std::time::Duration;
 
     const MAX_NATIVE_MESSAGE_BYTES: usize = 1024 * 1024;
+
+    /// How often a subscribed host asks the service for the policy. A pipe
+    /// round-trip is local and cheap; it only decides how quickly a session
+    /// started in the desktop app reaches Chrome's rules engine.
+    const DEFAULT_PUSH_INTERVAL: Duration = Duration::from_millis(1000);
+    const MIN_PUSH_INTERVAL: Duration = Duration::from_millis(500);
+    const MAX_PUSH_INTERVAL: Duration = Duration::from_millis(30_000);
 
     #[derive(Debug, Deserialize)]
     #[serde(tag = "type", rename_all = "kebab-case")]
     enum NativeRequest {
         GetActivePolicy,
         ServiceRequest { request: IpcRequest },
+        /// Keep the process alive and stream policy changes. The extension asks
+        /// for this over a long-lived port; `get-active-policy` stays available
+        /// for one-shot calls and older clients.
+        SubscribePolicy { interval_ms: Option<u64> },
+    }
+
+    /// A pushed policy is wrapped so it can never be mistaken for a one-shot
+    /// reply by a client that is mid-request.
+    fn pushed_policy(policy: &BlockingPolicySnapshot) -> serde_json::Value {
+        serde_json::json!({ "type": "policy", "policy": policy })
+    }
+
+    fn push_interval(interval_ms: Option<u64>) -> Duration {
+        let Some(interval_ms) = interval_ms else {
+            return DEFAULT_PUSH_INTERVAL;
+        };
+        Duration::from_millis(interval_ms).clamp(MIN_PUSH_INTERVAL, MAX_PUSH_INTERVAL)
+    }
+
+    fn query_policy(runtime: &tokio::runtime::Runtime) -> BlockingPolicySnapshot {
+        let response = runtime.block_on(IpcClient::request(IpcRequest::GetActivePolicy));
+        match response {
+            Ok(IpcResponse::Ok {
+                data: ResponseData::Policy(policy),
+            }) => policy,
+            Ok(IpcResponse::Err { message }) => inactive_policy(Some(message)),
+            Ok(_) => inactive_policy(Some("unexpected service policy response".into())),
+            Err(error) => inactive_policy(Some(format!("service unavailable: {error}"))),
+        }
     }
 
     pub fn run() -> Result<(), String> {
         validate_origin()?;
         let runtime = tokio::runtime::Runtime::new().map_err(|error| error.to_string())?;
-        let stdin = io::stdin();
         let stdout = io::stdout();
-        let mut input = stdin.lock();
         let mut output = stdout.lock();
 
+        // stdin is read on its own thread so a subscribed host can poll the
+        // service while it waits. Only this thread writes to stdout, so frames
+        // can never interleave.
+        let (sender, receiver) = mpsc::channel::<Result<Option<Vec<u8>>, String>>();
+        std::thread::spawn(move || {
+            let stdin = io::stdin();
+            let mut input = stdin.lock();
+            loop {
+                let message = read_native_message(&mut input);
+                // Stop on EOF or a read error: the reader cannot send again.
+                let finished = !matches!(message, Ok(Some(_)));
+                let dropped = sender.send(message).is_err();
+                if finished || dropped {
+                    break;
+                }
+            }
+        });
+
+        let mut subscription: Option<Duration> = None;
+        let mut last_pushed: Option<String> = None;
+
         loop {
-            let payload = match read_native_message(&mut input) {
+            let incoming = match subscription {
+                Some(interval) => match receiver.recv_timeout(interval) {
+                    Ok(message) => Some(message),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                },
+                None => match receiver.recv() {
+                    Ok(message) => Some(message),
+                    Err(_) => return Ok(()),
+                },
+            };
+
+            let Some(message) = incoming else {
+                // Tick: push only real changes, so an idle browser costs nothing.
+                let policy = query_policy(&runtime);
+                let serialized = serde_json::to_string(&policy).map_err(|e| e.to_string())?;
+                if last_pushed.as_deref() != Some(serialized.as_str()) {
+                    write_native_message(&mut output, &pushed_policy(&policy))?;
+                    last_pushed = Some(serialized);
+                }
+                continue;
+            };
+
+            let payload = match message {
                 Ok(Some(payload)) => payload,
                 Ok(None) => return Ok(()),
                 Err(error) => return Err(error),
@@ -45,19 +125,15 @@ mod windows_host {
 
             match request {
                 NativeRequest::GetActivePolicy => {
-                    let response =
-                        runtime.block_on(IpcClient::request(IpcRequest::GetActivePolicy));
-                    let policy = match response {
-                        Ok(IpcResponse::Ok {
-                            data: ResponseData::Policy(policy),
-                        }) => policy,
-                        Ok(IpcResponse::Err { message }) => inactive_policy(Some(message)),
-                        Ok(_) => inactive_policy(Some("unexpected service policy response".into())),
-                        Err(error) => {
-                            inactive_policy(Some(format!("service unavailable: {error}")))
-                        }
-                    };
+                    let policy = query_policy(&runtime);
+                    last_pushed = Some(serde_json::to_string(&policy).map_err(|e| e.to_string())?);
                     write_native_message(&mut output, &policy)?;
+                }
+                NativeRequest::SubscribePolicy { interval_ms } => {
+                    subscription = Some(push_interval(interval_ms));
+                    let policy = query_policy(&runtime);
+                    last_pushed = Some(serde_json::to_string(&policy).map_err(|e| e.to_string())?);
+                    write_native_message(&mut output, &pushed_policy(&policy))?;
                 }
                 NativeRequest::ServiceRequest { request } => {
                     let response = if native_request_allowed(&request) {
@@ -400,6 +476,44 @@ mod windows_host {
             ));
             assert!(!origin_argument_matches(&allowed, Some("--parent-window=0")));
             assert!(!origin_argument_matches(&allowed, None));
+        }
+
+        #[test]
+        fn push_interval_is_clamped_to_a_sane_range() {
+            use super::{push_interval, DEFAULT_PUSH_INTERVAL, MAX_PUSH_INTERVAL, MIN_PUSH_INTERVAL};
+            use std::time::Duration;
+
+            assert_eq!(push_interval(None), DEFAULT_PUSH_INTERVAL);
+            // A client must not be able to spin the service by asking for 1 ms,
+            // nor to go silent for hours by asking for an hour.
+            assert_eq!(push_interval(Some(1)), MIN_PUSH_INTERVAL);
+            assert_eq!(push_interval(Some(60 * 60 * 1000)), MAX_PUSH_INTERVAL);
+            assert_eq!(push_interval(Some(1500)), Duration::from_millis(1500));
+        }
+
+        #[test]
+        fn subscribe_request_parses_and_pushes_a_wrapped_policy() {
+            use super::{pushed_policy, NativeRequest};
+
+            let request: NativeRequest = serde_json::from_str(
+                r#"{"type":"subscribe-policy","interval_ms":1000}"#,
+            )
+            .expect("subscribe request parses");
+            assert!(matches!(
+                request,
+                NativeRequest::SubscribePolicy { interval_ms: Some(1000) }
+            ));
+
+            // The one-shot request keeps its original name, so an older
+            // extension keeps working against a newer host.
+            let one_shot: NativeRequest =
+                serde_json::from_str(r#"{"type":"get-active-policy"}"#).expect("parses");
+            assert!(matches!(one_shot, NativeRequest::GetActivePolicy));
+
+            let policy = super::inactive_policy(None);
+            let pushed = pushed_policy(&policy);
+            assert_eq!(pushed["type"], "policy");
+            assert_eq!(pushed["policy"]["active"], false);
         }
 
         #[test]
