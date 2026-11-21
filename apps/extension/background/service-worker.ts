@@ -1111,6 +1111,41 @@ export async function syncNativePolicy(policy: NativePolicy): Promise<void> {
     await setIfChanged("mirror_unverified_since", null);
 
     if (!policy.active || !policy.mode) {
+      // Issue #68: when no session is active, persist the desktop's live
+      // blocklist/whitelist into chrome.storage.local so the popup always
+      // reflects what the desktop has configured — even without a running session
+      // and after a browser restart.
+      const desktopBlocklist = Array.isArray(policy.blocklist) ? policy.blocklist : [];
+      const desktopWhitelist = Array.isArray(policy.whitelist) ? policy.whitelist : [];
+
+      // Convert string[] → {id, domain}[] using a stable hash-based id so the
+      // same domain always maps to the same id (avoids spurious storage churn).
+      const domainId = (domain: string): number => {
+        let h = 0x811c9dc5;
+        for (let i = 0; i < domain.length; i++) {
+          h ^= domain.charCodeAt(i);
+          h = (h * 0x01000193) >>> 0;
+        }
+        return h === 0 ? 1 : h; // 0 is falsy; avoid it
+      };
+      const toEntries = (domains: string[]) =>
+        domains.map((d) => ({ id: domainId(d), domain: d }));
+
+      // Only write if the lists actually changed to avoid spurious storage events.
+      const currentBlocklist: { id: number; domain: string }[] = (await storageGet("blocklist")) ?? [];
+      const currentWhitelist: { id: number; domain: string }[] = (await storageGet("whitelist")) ?? [];
+      const currentBDomains = currentBlocklist.map((e) => e.domain).sort();
+      const currentWDomains = currentWhitelist.map((e) => e.domain).sort();
+      const desktopBSorted = desktopBlocklist.slice().sort();
+      const desktopWSorted = desktopWhitelist.slice().sort();
+      if (
+        JSON.stringify(currentBDomains) !== JSON.stringify(desktopBSorted) ||
+        JSON.stringify(currentWDomains) !== JSON.stringify(desktopWSorted)
+      ) {
+        await storageSet("blocklist", toEntries(desktopBlocklist));
+        await storageSet("whitelist", toEntries(desktopWhitelist));
+      }
+
       if (!mirror) return;
       await clearMirror();
       await applyBlockingStateUnlocked();

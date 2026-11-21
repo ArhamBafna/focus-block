@@ -478,17 +478,23 @@ impl SessionManager {
                 expires_at: session_expiry(session),
                 error: None,
             },
-            None => BlockingPolicySnapshot {
-                active: false,
-                mode: None,
-                blocklist: Vec::new(),
-                whitelist: Vec::new(),
-                blocked_domains: Vec::new(),
-                allowed_domains: Vec::new(),
-                version: env!("CARGO_PKG_VERSION").to_string(),
-                expires_at: None,
-                error: None,
-            },
+            None => {
+                // Issue #68: always push the live DB lists so the extension
+                // popup reflects the desktop blocklist even outside a session.
+                let blocklist = self.store.blocklist_domains().unwrap_or_default();
+                let whitelist = self.store.whitelist_domains().unwrap_or_default();
+                BlockingPolicySnapshot {
+                    active: false,
+                    mode: None,
+                    blocklist: blocklist.clone(),
+                    whitelist: whitelist.clone(),
+                    blocked_domains: blocklist,
+                    allowed_domains: whitelist,
+                    version: env!("CARGO_PKG_VERSION").to_string(),
+                    expires_at: None,
+                    error: None,
+                }
+            }
         }
     }
 
