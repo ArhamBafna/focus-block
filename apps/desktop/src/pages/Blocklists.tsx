@@ -75,6 +75,10 @@ export default function Blocklists() {
     fetchDomains();
     fetchAppTargets();
     void fetchSessionState();
+    const timer = window.setInterval(() => {
+      void fetchSessionState();
+    }, 2000);
+    return () => window.clearInterval(timer);
   }, []);
 
   const handleToggleApp = async (app: DiscoveredApp) => {

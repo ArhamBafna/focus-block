@@ -45,6 +45,10 @@ export default function DomainListPage() {
   useEffect(() => {
     fetchDomains();
     void fetchSessionState();
+    const timer = window.setInterval(() => {
+      void fetchSessionState();
+    }, 2000);
+    return () => window.clearInterval(timer);
   }, []);
 
   const handleAdd = async (e: React.FormEvent) => {

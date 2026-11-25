@@ -984,54 +984,83 @@ async function revertAction(action: PendingSyncAction): Promise<void> {
   await storageSet(key, remaining);
 }
 
-export async function flushPendingSyncActions(): Promise<void> {
-  if (!nativePolicyPort || pendingNativeRequest) return;
+let currentFlushPromise: Promise<void> | null = null;
 
-  let rejection: { action: PendingSyncAction; message: string } | null = null;
-  await withLock(async () => {
-    const actions = ((await storageGet("pending_sync_actions")) ?? [])
-      .slice()
-      .sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id));
-
-    for (const action of actions) {
-      let response: NativeServiceResponse;
-      try {
-        response = await dispatchServiceRequest(ipcRequestFor(action));
-      } catch {
-        // "Unavailable" is retryable: keep the action for the next reconnect.
-        break;
-      }
-      if (!response.ok) {
-        const message = response.message ?? "Desktop service rejected the change";
-        // An older native host may not allow write requests yet. That is a
-        // transport capability gap, not a policy decision: keep the edit
-        // queued instead of losing it or blaming the user's session.
-        if (message.includes("native request is not allowed")) break;
-        rejection = { action, message };
-        break;
-      }
-      const remaining = (await storageGet("pending_sync_actions")) ?? [];
-      await storageSet(
-        "pending_sync_actions",
-        remaining.filter((queued) => queued.id !== action.id)
-      );
-    }
-  });
-
-  if (rejection) {
-    const failed = rejection as { action: PendingSyncAction; message: string };
-    await withLock(async () => {
-      await revertAction(failed.action);
-      const remaining = (await storageGet("pending_sync_actions")) ?? [];
-      await storageSet(
-        "pending_sync_actions",
-        remaining.filter((queued) => queued.id !== failed.action.id)
-      );
-      await storageSet("sync_error", failed.message);
-    });
-    await requestReconcile();
-    throw new Error(failed.message);
+export function flushPendingSyncActions(): Promise<void> {
+  if (currentFlushPromise) {
+    return currentFlushPromise;
   }
+  if (!nativePolicyPort) {
+    return Promise.resolve();
+  }
+
+  currentFlushPromise = (async () => {
+    try {
+      let rejection: { action: PendingSyncAction; message: string } | null = null;
+
+      while (nativePolicyPort && !rejection) {
+        let actionToProcess: PendingSyncAction | null = null;
+        await withLock(async () => {
+          const actions = ((await storageGet("pending_sync_actions")) ?? [])
+            .slice()
+            .sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id));
+          if (actions.length > 0) {
+            actionToProcess = actions[0];
+          }
+        });
+
+        if (!actionToProcess) {
+          break;
+        }
+
+        const action: PendingSyncAction = actionToProcess;
+        let response: NativeServiceResponse;
+        try {
+          response = await dispatchServiceRequest(ipcRequestFor(action));
+        } catch {
+          // "Unavailable" is retryable: keep the action for the next reconnect.
+          break;
+        }
+
+        if (!response.ok) {
+          const message = response.message ?? "Desktop service rejected the change";
+          // An older native host may not allow write requests yet. That is a
+          // transport capability gap, not a policy decision: keep the edit
+          // queued instead of losing it or blaming the user's session.
+          if (message.includes("native request is not allowed")) break;
+          rejection = { action, message };
+          break;
+        }
+
+        await withLock(async () => {
+          const remaining = (await storageGet("pending_sync_actions")) ?? [];
+          await storageSet(
+            "pending_sync_actions",
+            remaining.filter((queued) => queued.id !== action.id)
+          );
+        });
+      }
+
+      if (rejection) {
+        const failed = rejection as { action: PendingSyncAction; message: string };
+        await withLock(async () => {
+          await revertAction(failed.action);
+          const remaining = (await storageGet("pending_sync_actions")) ?? [];
+          await storageSet(
+            "pending_sync_actions",
+            remaining.filter((queued) => queued.id !== failed.action.id)
+          );
+          await storageSet("sync_error", failed.message);
+        });
+        await requestReconcile();
+        throw new Error(failed.message);
+      }
+    } finally {
+      currentFlushPromise = null;
+    }
+  })();
+
+  return currentFlushPromise;
 }
 
 interface SiteListMutation {
@@ -1064,8 +1093,8 @@ export async function mutateSiteList(message: SiteListMutation): Promise<number 
     if (key === "blocklist" && !isAdd) {
       throw new Error("Cannot remove blocked sites while a focus session is active");
     }
-    if (key === "whitelist" && isAdd) {
-      throw new Error("Cannot add allowed sites while a focus session is active");
+    if (key === "whitelist") {
+      throw new Error("Cannot change allowed sites while a focus session is active");
     }
   }
 

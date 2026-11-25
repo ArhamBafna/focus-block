@@ -187,4 +187,62 @@ describe("two-way site list sync", () => {
 
     expect(domains("blocklist")).toEqual(["local-only.example"]);
   });
+
+  it("drains rapid additions sequentially in a single flush loop without stalling", async () => {
+    const firstPromise = mock.emitRuntimeMessage({
+      type: "list:add-blocklist",
+      domain: "first.example",
+    });
+
+    // Wait until the first request is dispatched over native port
+    await vi.waitFor(() => expect(serviceRequests()).toHaveLength(1));
+
+    // While first request is in-flight, emit a second rapid addition
+    const secondPromise = mock.emitRuntimeMessage({
+      type: "list:add-blocklist",
+      domain: "second.example",
+    });
+
+    // Reply to first request
+    replyOk();
+
+    // The drain loop must automatically pick up and dispatch the second request
+    await vi.waitFor(() => expect(serviceRequests()).toHaveLength(2));
+    expect(serviceRequests()[1]).toMatchObject({
+      cmd: "AddBlocklist",
+      data: { domain: "second.example" },
+    });
+
+    // Reply to second request
+    replyOk();
+
+    await Promise.all([firstPromise, secondPromise]);
+    expect(queue()).toHaveLength(0);
+  });
+
+  it("rejects whitelist removal immediately when a focus session is active", async () => {
+    rawSet("active_session", {
+      id: "active-1",
+      status: "active",
+      mode: "blocklist",
+      started_at: new Date().toISOString(),
+      planned_duration_sec: 1800,
+      blocklist_snapshot: [],
+      whitelist_snapshot: ["allowed.example"],
+    });
+    rawSet("whitelist", [{ id: 1, domain: "allowed.example" }]);
+
+    const response = await mock.emitRuntimeMessage({
+      type: "list:remove-whitelist",
+      id: 1,
+      domain: "allowed.example",
+    });
+
+    expect(response).toMatchObject({
+      ok: false,
+      error: "Cannot change allowed sites while a focus session is active",
+    });
+    expect(domains("whitelist")).toEqual(["allowed.example"]);
+    expect(queue()).toHaveLength(0);
+  });
 });
