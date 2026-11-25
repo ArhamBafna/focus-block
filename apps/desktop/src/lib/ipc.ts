@@ -284,6 +284,14 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
       return null as unknown as T;
     }
 
+    case "RemoveBlocklistDomain": {
+      // Browser mutations target the exact stored string: ids differ between
+      // extension storage and the authoritative database.
+      const list = getStorage<DomainEntry[]>("blocklist", []);
+      setStorage("blocklist", list.filter(d => d.domain !== data.domain));
+      return null as unknown as T;
+    }
+
     case "ListAppBlockTargets":
       return { targets: getStorage<AppBlockEntry[]>("app_block_targets", []) } as unknown as T;
 
@@ -321,6 +329,12 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
       let list = getStorage<DomainEntry[]>("whitelist", []);
       list = list.filter(d => d.id !== data.id);
       setStorage("whitelist", list);
+      return null as unknown as T;
+    }
+
+    case "RemoveWhitelistDomain": {
+      const list = getStorage<DomainEntry[]>("whitelist", []);
+      setStorage("whitelist", list.filter(d => d.domain !== data.domain));
       return null as unknown as T;
     }
 
@@ -547,6 +561,8 @@ export const ipc = {
     return request<number>("AddBlocklist", { domain: norm }).then(unwrap);
   },
   removeBlocklist: (id: number) => request<null>("RemoveBlocklist", { id }).then(unwrap),
+  removeBlocklistDomain: (domain: string) =>
+    request<null>("RemoveBlocklistDomain", { domain: normalizeDomain(domain) ?? domain }).then(unwrap),
 
   listAppBlockTargets: async () => (await request<AppBlockTargetList>("ListAppBlockTargets").then(unwrap)),
   addAppBlockTarget: (target: AppBlockTarget) => request<number>("AddAppBlockTarget", { target }).then(unwrap),
@@ -559,6 +575,8 @@ export const ipc = {
     return request<number>("AddWhitelist", { domain: norm }).then(unwrap);
   },
   removeWhitelist: (id: number) => request<null>("RemoveWhitelist", { id }).then(unwrap),
+  removeWhitelistDomain: (domain: string) =>
+    request<null>("RemoveWhitelistDomain", { domain: normalizeDomain(domain) ?? domain }).then(unwrap),
 
   listPresets: () => request<Preset[]>("ListPresets").then(unwrap),
   createPreset: (name: string, mode: SessionMode, duration_minutes: number, blocklist: string[], whitelist: string[]) => {

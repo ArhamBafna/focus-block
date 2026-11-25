@@ -31,6 +31,17 @@ describe("localStorage mock path", () => {
     ]);
   });
 
+  it("removes domains by exact string, independent of storage ids", async () => {
+    await ipc.addBlocklist("https://www.YouTube.com/watch?v=1");
+    await ipc.addWhitelist("mail.example");
+
+    await expect(ipc.removeBlocklistDomain("youtube.com")).resolves.toBeNull();
+    await expect(ipc.removeWhitelistDomain("https://mail.example/inbox")).resolves.toBeNull();
+
+    await expect(ipc.listBlocklist()).resolves.toEqual([]);
+    await expect(ipc.listWhitelist()).resolves.toEqual([]);
+  });
+
   it("maps application errors to rejections carrying kind 'app'", async () => {
     await ipc.startSession("blocklist", 25);
     const error = (await ipc

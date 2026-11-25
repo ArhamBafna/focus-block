@@ -17,6 +17,11 @@ export default function Blocklists() {
 
   useEffect(() => {
     fetchDomains();
+    // A queued edit can be rejected after the popup was closed; surface that
+    // explanation the next time the user looks at the list.
+    ipc.takeSyncError().then((message) => {
+      if (message) setError(message);
+    }).catch(() => undefined);
   }, []);
 
   const handleAdd = async (e: React.FormEvent) => {
@@ -139,7 +144,15 @@ export default function Blocklists() {
               {d.domain}
             </span>
             <button
-              onClick={async () => { await ipc.removeBlocklist(d.id); fetchDomains(); }}
+              onClick={async () => {
+                setError(null);
+                try {
+                  await ipc.removeBlocklist(d.id);
+                  fetchDomains();
+                } catch (e: any) {
+                  setError(e?.message || String(e));
+                }
+              }}
               style={{
                 background: "none",
                 border: "none",

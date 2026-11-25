@@ -101,6 +101,16 @@ impl SessionManager {
     }
 
     pub fn handle_request(&mut self, req: IpcRequest) -> IpcResponse {
+        // The service is the authority: reject list mutations that would change
+        // what an active session blocks before anything is written. Checking
+        // here also covers browser-originated requests forwarded by the native
+        // messaging host, so neither interface can bypass the session lock.
+        if let Some(message) = self.session_locked_message(&req) {
+            return IpcResponse::Err {
+                message: message.to_string(),
+            };
+        }
+
         match req {
             IpcRequest::Ping => IpcResponse::Ok {
                 data: ResponseData::Unit(()),
@@ -154,6 +164,17 @@ impl SessionManager {
                 },
                 Err(error) => store_error(error),
             },
+            IpcRequest::RemoveBlocklistDomain { domain } => {
+                match self.store.remove_blocklist_domain(&domain) {
+                    Ok(()) => match self.sync_active_site_lists() {
+                        Ok(()) => IpcResponse::Ok {
+                            data: ResponseData::Unit(()),
+                        },
+                        Err(message) => IpcResponse::Err { message },
+                    },
+                    Err(error) => store_error(error),
+                }
+            }
             IpcRequest::ListAppBlockTargets => self
                 .store
                 .list_app_block_targets()
@@ -211,6 +232,17 @@ impl SessionManager {
                 },
                 Err(error) => store_error(error),
             },
+            IpcRequest::RemoveWhitelistDomain { domain } => {
+                match self.store.remove_whitelist_domain(&domain) {
+                    Ok(()) => match self.sync_active_site_lists() {
+                        Ok(()) => IpcResponse::Ok {
+                            data: ResponseData::Unit(()),
+                        },
+                        Err(message) => IpcResponse::Err { message },
+                    },
+                    Err(error) => store_error(error),
+                }
+            }
             IpcRequest::ListPresets => self
                 .store
                 .list_presets()
@@ -694,6 +726,26 @@ impl SessionManager {
         Ok(())
     }
 
+    /// A running session owns a frozen pair of site lists. Removing a blocked
+    /// domain or changing the allowlist would loosen that policy from underneath
+    /// the user, whether the request came from the desktop UI or the browser.
+    fn session_locked_message(&self, request: &IpcRequest) -> Option<&'static str> {
+        if self.active_session.is_none() {
+            return None;
+        }
+        match request {
+            IpcRequest::RemoveBlocklist { .. } | IpcRequest::RemoveBlocklistDomain { .. } => {
+                Some("Cannot remove blocked sites while a focus session is active")
+            }
+            IpcRequest::AddWhitelist { .. }
+            | IpcRequest::RemoveWhitelist { .. }
+            | IpcRequest::RemoveWhitelistDomain { .. } => {
+                Some("Cannot change allowed sites while a focus session is active")
+            }
+            _ => None,
+        }
+    }
+
     /// Browser rules use the active session snapshot supplied through native
     /// messaging. Keep that snapshot current when either permanent site list
     /// changes, including changes mirrored from the Chrome extension.
@@ -932,6 +984,22 @@ mod tests {
         }
     }
 
+    fn domains(manager: &mut SessionManager, request: IpcRequest) -> Vec<String> {
+        match manager.handle_request(request) {
+            IpcResponse::Ok {
+                data: ResponseData::Domains(entries),
+            } => entries.into_iter().map(|entry| entry.domain).collect(),
+            other => panic!("domain list request failed: {other:?}"),
+        }
+    }
+
+    fn domain_lists(manager: &mut SessionManager) -> (Vec<String>, Vec<String>) {
+        (
+            domains(manager, IpcRequest::ListBlocklist),
+            domains(manager, IpcRequest::ListWhitelist),
+        )
+    }
+
     #[test]
     fn start_session_applies_saved_targets_and_reports_mode() {
         let db = TempDb::new();
@@ -1068,6 +1136,108 @@ mod tests {
             view.session.blocklist_snapshot,
             vec!["global.example.com".to_string()]
         );
+    }
+
+    #[test]
+    fn domain_keyed_removals_are_dispatchable_over_ipc() {
+        let db = TempDb::new();
+        let store = db.open();
+        let (fake, _log) = FakeEnforcer::new(EnforcementMode::KernelEvents);
+        let mut manager = SessionManager::with_enforcement(store, Box::new(fake)).expect("manager");
+
+        let blocklist_id = match manager.handle_request(IpcRequest::AddBlocklist {
+            domain: "youtube.com".into(),
+        }) {
+            IpcResponse::Ok {
+                data: ResponseData::Id(id),
+            } => id,
+            other => panic!("add blocklist failed: {other:?}"),
+        };
+        assert!(matches!(
+            manager.handle_request(IpcRequest::AddWhitelist {
+                domain: "mail.example".into(),
+            }),
+            IpcResponse::Ok { .. }
+        ));
+
+        // A browser sends the exact string it displayed. Normalization on the
+        // service side must still land on the same row.
+        assert!(matches!(
+            manager.handle_request(IpcRequest::RemoveBlocklistDomain {
+                domain: "https://www.YOUTUBE.com/watch?v=1".into(),
+            }),
+            IpcResponse::Ok {
+                data: ResponseData::Unit(())
+            }
+        ));
+        assert!(matches!(
+            manager.handle_request(IpcRequest::RemoveWhitelistDomain {
+                domain: "mail.example".into(),
+            }),
+            IpcResponse::Ok {
+                data: ResponseData::Unit(())
+            }
+        ));
+
+        let (blocklist, whitelist) = domain_lists(&mut manager);
+        assert!(blocklist.is_empty(), "blocklist should be empty: {blocklist:?}");
+        assert!(whitelist.is_empty(), "whitelist should be empty: {whitelist:?}");
+
+        // A duplicate add after removal is still a single row, not an error.
+        let again = match manager.handle_request(IpcRequest::AddBlocklist {
+            domain: "youtube.com".into(),
+        }) {
+            IpcResponse::Ok {
+                data: ResponseData::Id(id),
+            } => id,
+            other => panic!("re-add failed: {other:?}"),
+        };
+        assert_ne!(again, blocklist_id, "the removed row's id must not be reused");
+        let (blocklist, _) = domain_lists(&mut manager);
+        assert_eq!(blocklist, vec!["youtube.com".to_string()]);
+    }
+
+    #[test]
+    fn active_session_rejects_list_mutations_that_change_blocking() {
+        let db = TempDb::new();
+        let store = db.open();
+        let seeded = store.add_blocklist("youtube.com").expect("seed blocklist");
+        store.add_whitelist("mail.example").expect("seed whitelist");
+        let (fake, _log) = FakeEnforcer::new(EnforcementMode::KernelEvents);
+        let mut manager = SessionManager::with_enforcement(store, Box::new(fake)).expect("manager");
+        let _session = start(&mut manager);
+
+        for request in [
+            IpcRequest::RemoveBlocklistDomain {
+                domain: "youtube.com".into(),
+            },
+            IpcRequest::RemoveBlocklist { id: seeded },
+            IpcRequest::AddWhitelist {
+                domain: "social.example".into(),
+            },
+            IpcRequest::RemoveWhitelistDomain {
+                domain: "mail.example".into(),
+            },
+        ] {
+            match manager.handle_request(request.clone()) {
+                IpcResponse::Err { message } => assert!(
+                    message.contains("focus session is active"),
+                    "session lock must explain the rejection: {message}"
+                ),
+                other => panic!("mutation must be rejected during a session: {other:?}"),
+            }
+        }
+
+        let (blocklist, whitelist) = domain_lists(&mut manager);
+        assert_eq!(blocklist, vec!["youtube.com".to_string()]);
+        assert_eq!(whitelist, vec!["mail.example".to_string()]);
+
+        let active = status(&mut manager)
+            .active_session
+            .expect("session survived rejected mutations")
+            .session;
+        assert_eq!(active.blocklist_snapshot, vec!["youtube.com".to_string()]);
+        assert_eq!(active.whitelist_snapshot, vec!["mail.example".to_string()]);
     }
 
     #[test]

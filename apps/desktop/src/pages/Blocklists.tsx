@@ -35,6 +35,18 @@ export default function Blocklists() {
   const [selectedPackageFamily, setSelectedPackageFamily] = useState("");
   const [appNotice, setAppNotice] = useState<Notice>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [sessionActive, setSessionActive] = useState(false);
+
+  const fetchSessionState = async () => {
+    try {
+      const current = await ipc.getStatus();
+      setSessionActive(Boolean(current.active_session));
+    } catch {
+      // An unreachable service cannot grant permission to bypass the lock;
+      // keep removals disabled rather than assuming no session is running.
+      setSessionActive(true);
+    }
+  };
 
   const fetchDomains = async () => {
     try {
@@ -62,6 +74,7 @@ export default function Blocklists() {
   useEffect(() => {
     fetchDomains();
     fetchAppTargets();
+    void fetchSessionState();
   }, []);
 
   const handleToggleApp = async (app: DiscoveredApp) => {
@@ -257,6 +270,24 @@ export default function Blocklists() {
         </button>
       </form>
 
+      {/* A running session owns the list; explain why deletion is unavailable. */}
+      {sessionActive && (
+        <div
+          role="status"
+          style={{
+            marginBottom: "12px",
+            padding: "8px 12px",
+            background: "#fff0f0",
+            border: "1px solid #f8d0d0",
+            borderRadius: "8px",
+            fontSize: "12px",
+            color: "var(--color-pulse)",
+          }}
+        >
+          Cannot remove blocked sites while a focus session is active.
+        </div>
+      )}
+
       {/* Error */}
       {error && (
         <div
@@ -293,19 +324,28 @@ export default function Blocklists() {
               {d.domain}
             </span>
             <button
+              aria-label={`Remove ${d.domain}`}
+              title={sessionActive ? "Cannot remove blocked sites while a focus session is active" : `Remove ${d.domain}`}
+              disabled={sessionActive}
               onClick={async () => {
-                await ipc.removeBlocklist(d.id);
-                fetchDomains();
+                if (sessionActive) return;
+                try {
+                  await ipc.removeBlocklist(d.id);
+                  fetchDomains();
+                } catch (e: any) {
+                  setError(e?.message || String(e));
+                }
               }}
               style={{
                 background: "none",
                 border: "none",
-                cursor: "pointer",
+                cursor: sessionActive ? "not-allowed" : "pointer",
                 padding: "3px",
                 borderRadius: "5px",
                 color: "var(--color-neutral-400)",
                 display: "flex",
                 alignItems: "center",
+                opacity: sessionActive ? 0.45 : 1,
                 transition: "color 0.15s",
               }}
               onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.color = "#e05c5c")}

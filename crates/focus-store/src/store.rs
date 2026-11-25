@@ -203,6 +203,19 @@ impl FocusStore {
         Ok(())
     }
 
+    /// Delete by the normalized domain string. Browser mutations know the
+    /// domain they displayed, never the database primary key, so matching on
+    /// the same normalization used by `add_domain_to` is the only safe target.
+    fn remove_domain_value_from(&self, table: &'static str, domain: &str) -> Result<(), StoreError> {
+        let domain =
+            normalize_domain(domain).ok_or_else(|| StoreError::Message("invalid domain".into()))?;
+        self.conn.execute(
+            &format!("DELETE FROM {table} WHERE domain = ?1"),
+            params![domain],
+        )?;
+        Ok(())
+    }
+
     pub fn list_blocklist(&self) -> Result<Vec<DomainEntry>, StoreError> {
         self.list_domains_in("blocklist_domains")
     }
@@ -213,6 +226,10 @@ impl FocusStore {
 
     pub fn remove_blocklist(&self, id: i64) -> Result<(), StoreError> {
         self.remove_domain_from("blocklist_domains", id)
+    }
+
+    pub fn remove_blocklist_domain(&self, domain: &str) -> Result<(), StoreError> {
+        self.remove_domain_value_from("blocklist_domains", domain)
     }
 
     pub fn list_app_block_targets(&self) -> Result<Vec<AppBlockEntry>, StoreError> {
@@ -279,6 +296,10 @@ impl FocusStore {
 
     pub fn remove_whitelist(&self, id: i64) -> Result<(), StoreError> {
         self.remove_domain_from("whitelist_domains", id)
+    }
+
+    pub fn remove_whitelist_domain(&self, domain: &str) -> Result<(), StoreError> {
+        self.remove_domain_value_from("whitelist_domains", domain)
     }
 
     pub fn blocklist_domains(&self) -> Result<Vec<String>, StoreError> {
@@ -882,6 +903,41 @@ mod tests {
         // A later insert of a different domain must still get a fresh, distinct id.
         let other = store.add_blocklist("reddit.com").expect("other add");
         assert_ne!(other, first);
+    }
+
+    #[test]
+    fn domains_can_be_removed_by_exact_string() {
+        let store = memory_store();
+        store
+            .add_blocklist("https://www.YouTube.com/watch?v=1")
+            .expect("seed blocklist");
+        store
+            .add_whitelist("https://www.Mail.example/inbox")
+            .expect("seed whitelist");
+
+        // Browser mutations carry the domain string, not the database id, and
+        // may arrive with the same URL decoration the add accepted. Deleting
+        // must resolve to the same normalized row.
+        store
+            .remove_blocklist_domain("https://www.YouTube.com/watch?v=1")
+            .expect("remove blocklist domain");
+        store
+            .remove_whitelist_domain("MAIL.EXAMPLE")
+            .expect("remove whitelist domain");
+
+        assert!(
+            store.list_blocklist().expect("list blocklist").is_empty(),
+            "the exact blocklist domain must be gone"
+        );
+        assert!(
+            store.list_whitelist().expect("list whitelist").is_empty(),
+            "the exact whitelist domain must be gone"
+        );
+
+        // A replayed or stale deletion is a no-op, like id-based removal.
+        store
+            .remove_blocklist_domain("youtube.com")
+            .expect("repeated removal is idempotent");
     }
 
     #[test]

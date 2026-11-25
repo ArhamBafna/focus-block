@@ -18,6 +18,11 @@ pub enum IpcRequest {
     RemoveBlocklist {
         id: i64,
     },
+    /// Domain-keyed removal used by browser mutations, which never know the
+    /// authoritative database id.
+    RemoveBlocklistDomain {
+        domain: String,
+    },
     ListAppBlockTargets,
     AddAppBlockTarget {
         target: AppBlockTarget,
@@ -31,6 +36,11 @@ pub enum IpcRequest {
     },
     RemoveWhitelist {
         id: i64,
+    },
+    /// Domain-keyed removal used by browser mutations, which never know the
+    /// authoritative database id.
+    RemoveWhitelistDomain {
+        domain: String,
     },
     ListPresets,
     CreatePreset {
@@ -403,6 +413,39 @@ mod tests {
         );
         let err_roundtrip: IpcResponse = serde_json::from_value(err_val).expect("deserialize err");
         assert_eq!(err_roundtrip, err);
+    }
+
+    #[test]
+    fn domain_deletion_requests_serialize_with_the_domain_in_data() {
+        let blocklist = IpcRequest::RemoveBlocklistDomain {
+            domain: "youtube.com".into(),
+        };
+        let blocklist_json = serde_json::to_value(&blocklist).expect("serialize blocklist removal");
+        assert_eq!(
+            blocklist_json,
+            serde_json::json!({
+                "cmd": "RemoveBlocklistDomain",
+                "data": { "domain": "youtube.com" }
+            })
+        );
+        let blocklist_roundtrip: IpcRequest =
+            serde_json::from_value(blocklist_json).expect("deserialize blocklist removal");
+        assert!(matches!(
+            blocklist_roundtrip,
+            IpcRequest::RemoveBlocklistDomain { domain } if domain == "youtube.com"
+        ));
+
+        let whitelist = IpcRequest::RemoveWhitelistDomain {
+            domain: "mail.example".into(),
+        };
+        let whitelist_json = serde_json::to_value(&whitelist).expect("serialize whitelist removal");
+        assert_eq!(
+            whitelist_json,
+            serde_json::json!({
+                "cmd": "RemoveWhitelistDomain",
+                "data": { "domain": "mail.example" }
+            })
+        );
     }
 
     #[test]

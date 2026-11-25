@@ -31,6 +31,17 @@ export interface ChromeMockHandles {
   clearedAlarms: string[];
   /** Ports opened with chrome.runtime.connectNative, oldest first. */
   nativePorts: FakeNativePort[];
+  /** Listeners registered with chrome.runtime.onMessage. */
+  runtimeMessageListeners: ((
+    message: unknown,
+    sender: { id?: string },
+    sendResponse: (response?: unknown) => void
+  ) => void)[];
+  /** Deliver a popup message and return the first response the worker sends. */
+  emitRuntimeMessage(
+    message: unknown,
+    sender?: { id?: string }
+  ): Promise<unknown>;
 }
 
 export function installChromeMock(): ChromeMockHandles {
@@ -74,13 +85,42 @@ export function installChromeMock(): ChromeMockHandles {
   };
 
   const nativePorts: FakeNativePort[] = [];
+  const runtimeMessageListeners: ChromeMockHandles["runtimeMessageListeners"] = [];
 
   const chromeLike = {
     runtime: {
       id: "test-extension-id",
       lastError: undefined as { message?: string } | undefined,
       getManifest: () => ({ version: "0.2.0" }) as { version: string },
-      onMessage: { addListener: () => {} },
+      onMessage: { addListener: (fn: (typeof runtimeMessageListeners)[number]) => runtimeMessageListeners.push(fn) },
+      /**
+       * Default popup channel. Tests that need a specific envelope override
+       * this with their own fake; this baseline applies list mutations to the
+       * same storage map so popup ipc tests keep exercising real behavior.
+       */
+      sendMessage(message: unknown, callback?: (response?: unknown) => void) {
+        const record = message as Record<string, unknown>;
+        const type = String(record.type ?? "");
+        const listKey =
+          type === "list:add-blocklist" || type === "list:remove-blocklist"
+            ? "blocklist"
+            : type === "list:add-whitelist" || type === "list:remove-whitelist"
+              ? "whitelist"
+              : null;
+        let result: unknown = null;
+        if (listKey) {
+          const entries = (data.get(listKey) as { id: number; domain: string }[] | undefined) ?? [];
+          const domain = String(record.domain ?? "");
+          if (type.startsWith("list:add-")) {
+            const id = Date.now();
+            data.set(listKey, [...entries, { id, domain }]);
+            result = id;
+          } else {
+            data.set(listKey, entries.filter((entry) => entry.domain !== domain && entry.id !== record.id));
+          }
+        }
+        callback?.({ ok: true, result });
+      },
       onInstalled: { addListener: () => {} },
       onStartup: { addListener: () => {} },
       connectNative: (name: string) => {
@@ -153,5 +193,20 @@ export function installChromeMock(): ChromeMockHandles {
 
   (globalThis as unknown as { chrome: unknown }).chrome = chromeLike;
 
-  return { data, dnrRules, stats, createdAlarms, clearedAlarms, nativePorts };
+  return {
+    data,
+    dnrRules,
+    stats,
+    createdAlarms,
+    clearedAlarms,
+    nativePorts,
+    runtimeMessageListeners,
+    emitRuntimeMessage(message, sender = {}) {
+      return new Promise((resolve) => {
+        for (const listener of runtimeMessageListeners) {
+          listener(message, sender, (response) => resolve(response));
+        }
+      });
+    },
+  };
 }

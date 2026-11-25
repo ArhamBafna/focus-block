@@ -127,6 +127,15 @@ export interface StorageData {
   active_challenge: ChallengeRecord | null;
   /** Epoch ms of the first native-host failure while a mirror was live. */
   mirror_unverified_since: number | null;
+  /** Durable two-way sync queue, replayed when the desktop service reconnects. */
+  pending_sync_actions: {
+    id: string;
+    type: "add_blocklist" | "remove_blocklist" | "add_whitelist" | "remove_whitelist";
+    domain: string;
+    timestamp: number;
+  }[];
+  /** Last service rejection, shown by the popup on its next open. */
+  sync_error: string | null;
   settings: SettingsRecord;
 }
 
@@ -140,6 +149,8 @@ const DEFAULTS: StorageData = {
   schedule_suppressed_until: null,
   active_challenge: null,
   mirror_unverified_since: null,
+  pending_sync_actions: [],
+  sync_error: null,
   settings: {
     auto_start: false,
     block_windows_services: false,

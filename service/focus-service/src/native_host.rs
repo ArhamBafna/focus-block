@@ -302,16 +302,25 @@ mod windows_host {
     }
 
     fn native_request_allowed(request: &IpcRequest) -> bool {
-        // A browser client may read state, but may not modify configuration,
-        // history, or start/stop sessions. Starting a session is reserved for
-        // the desktop app to prevent asymmetric lockout vectors over native messaging.
+        // A browser client may read state and edit the two site lists (issue
+        // #69): the extension is a peer of the desktop app for those lists, and
+        // the service applies the same session lock to both. Everything else —
+        // sessions, schedules, presets, settings, app targets, and history —
+        // remains desktop-only so the native bridge cannot become a bypass or
+        // an asymmetric lockout vector.
         matches!(
             request,
             IpcRequest::Ping
                 | IpcRequest::Health
                 | IpcRequest::GetStatus
                 | IpcRequest::ListBlocklist
+                | IpcRequest::AddBlocklist { .. }
+                | IpcRequest::RemoveBlocklist { .. }
+                | IpcRequest::RemoveBlocklistDomain { .. }
                 | IpcRequest::ListWhitelist
+                | IpcRequest::AddWhitelist { .. }
+                | IpcRequest::RemoveWhitelist { .. }
+                | IpcRequest::RemoveWhitelistDomain { .. }
                 | IpcRequest::ListPresets
                 | IpcRequest::ListHistory { .. }
                 | IpcRequest::GetSettings
@@ -412,16 +421,6 @@ mod windows_host {
                 IpcRequest::DeletePreset {
                     id: uuid::Uuid::nil(),
                 },
-                // Even list mutations are writes: a browser client must not
-                // change which sites the desktop session blocks.
-                IpcRequest::AddBlocklist {
-                    domain: "evil.example".into(),
-                },
-                IpcRequest::RemoveBlocklist { id: 1 },
-                IpcRequest::AddWhitelist {
-                    domain: "evil.example".into(),
-                },
-                IpcRequest::RemoveWhitelist { id: 1 },
             ] {
                 assert!(!native_request_allowed(&denied), "{denied:?}");
             }
@@ -429,6 +428,31 @@ mod windows_host {
             // Reading state is the designed bridge surface.
             assert!(native_request_allowed(&IpcRequest::GetStatus));
             assert!(native_request_allowed(&IpcRequest::ListBlocklist));
+        }
+
+        #[test]
+        fn browser_client_can_mutate_site_lists() {
+            // Issue #69: the extension is a peer client for site lists. It may
+            // add/remove domains, but never touch sessions, schedules, presets,
+            // settings, app targets, or history.
+            for allowed in [
+                IpcRequest::AddBlocklist {
+                    domain: "youtube.com".into(),
+                },
+                IpcRequest::RemoveBlocklist { id: 1 },
+                IpcRequest::RemoveBlocklistDomain {
+                    domain: "youtube.com".into(),
+                },
+                IpcRequest::AddWhitelist {
+                    domain: "mail.example".into(),
+                },
+                IpcRequest::RemoveWhitelist { id: 2 },
+                IpcRequest::RemoveWhitelistDomain {
+                    domain: "mail.example".into(),
+                },
+            ] {
+                assert!(native_request_allowed(&allowed), "{allowed:?}");
+            }
 
             // Starting or ending a desktop session must go through the desktop app, which
             // owns the session lifecycle and stop challenge; the browser bridge must not be a bypass

@@ -59,6 +59,14 @@ interface ActiveChallenge {
   status: "pending" | "passed";
 }
 
+/** A site-list edit that has not been acknowledged by the desktop service yet. */
+export interface PendingSyncAction {
+  id: string;
+  type: "add_blocklist" | "remove_blocklist" | "add_whitelist" | "remove_whitelist";
+  domain: string;
+  timestamp: number;
+}
+
 interface StorageData {
   blocklist: { id: number; domain: string }[];
   whitelist: { id: number; domain: string }[];
@@ -70,6 +78,10 @@ interface StorageData {
   active_challenge: ActiveChallenge | null;
   /** Epoch ms of the first native-host failure while a mirror was live. */
   mirror_unverified_since: number | null;
+  /** Durable offline queue; the worker itself is ephemeral. */
+  pending_sync_actions: PendingSyncAction[];
+  /** Last rejection shown by the popup after a later queue flush. */
+  sync_error: string | null;
 }
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -887,8 +899,217 @@ interface BackgroundResponse {
   error?: string;
 }
 
+// ── Chrome -> desktop site-list sync ──────────────────────────────────────────
+//
+// The service owns the authoritative SQLite lists. The popup is a peer client:
+// it applies an edit locally for a responsive UI, records it in the durable
+// queue, and hands it to the native host as soon as that channel is alive.
+
+interface NativeServiceResponse {
+  ok: boolean;
+  message?: string;
+}
+
+interface PendingNativeRequest {
+  resolve: (response: NativeServiceResponse) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+/** Only one mutation is in flight: the host replies in order but has no id. */
+let pendingNativeRequest: PendingNativeRequest | null = null;
+
+function serviceResponseFromNativeMessage(message: unknown): NativeServiceResponse | null {
+  if (!message || typeof message !== "object") return null;
+  const record = message as Record<string, unknown>;
+  if (record.status !== "Ok" && record.status !== "Err") return null;
+  return {
+    ok: record.status === "Ok",
+    message: typeof record.message === "string" ? record.message : undefined,
+  };
+}
+
+function settleNativeRequest(result: NativeServiceResponse | Error): void {
+  const pending = pendingNativeRequest;
+  if (!pending) return;
+  pendingNativeRequest = null;
+  clearTimeout(pending.timer);
+  if (result instanceof Error) pending.reject(result);
+  else pending.resolve(result);
+}
+
+async function dispatchServiceRequest(request: Record<string, unknown>): Promise<NativeServiceResponse> {
+  const port = nativePolicyPort;
+  if (!port) throw new Error("native service unavailable");
+  if (pendingNativeRequest) throw new Error("another native request is already in flight");
+
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => settleNativeRequest(new Error("native service timed out")),
+      5000
+    );
+    pendingNativeRequest = { resolve, reject, timer };
+    try {
+      port.postMessage({ type: "service-request", request });
+    } catch (error) {
+      settleNativeRequest(new Error(error instanceof Error ? error.message : String(error)));
+    }
+  });
+}
+
+function ipcRequestFor(action: PendingSyncAction): Record<string, unknown> {
+  switch (action.type) {
+    case "add_blocklist":
+      return { cmd: "AddBlocklist", data: { domain: action.domain } };
+    case "remove_blocklist":
+      // Browser mutations carry the domain string, never a database id.
+      return { cmd: "RemoveBlocklistDomain", data: { domain: action.domain } };
+    case "add_whitelist":
+      return { cmd: "AddWhitelist", data: { domain: action.domain } };
+    case "remove_whitelist":
+      return { cmd: "RemoveWhitelistDomain", data: { domain: action.domain } };
+  }
+}
+
+/** Undo one rejected optimistic edit. The domain is enough for every case. */
+async function revertAction(action: PendingSyncAction): Promise<void> {
+  const key: "blocklist" | "whitelist" = action.type.endsWith("blocklist")
+    ? "blocklist"
+    : "whitelist";
+  const list = (await storageGet(key)) ?? [];
+  const remaining = list.filter((entry) => entry.domain !== action.domain);
+  if (action.type.startsWith("remove_")) {
+    remaining.push({ id: Date.now(), domain: action.domain });
+  }
+  await storageSet(key, remaining);
+}
+
+export async function flushPendingSyncActions(): Promise<void> {
+  if (!nativePolicyPort || pendingNativeRequest) return;
+
+  let rejection: { action: PendingSyncAction; message: string } | null = null;
+  await withLock(async () => {
+    const actions = ((await storageGet("pending_sync_actions")) ?? [])
+      .slice()
+      .sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id));
+
+    for (const action of actions) {
+      let response: NativeServiceResponse;
+      try {
+        response = await dispatchServiceRequest(ipcRequestFor(action));
+      } catch {
+        // "Unavailable" is retryable: keep the action for the next reconnect.
+        break;
+      }
+      if (!response.ok) {
+        const message = response.message ?? "Desktop service rejected the change";
+        // An older native host may not allow write requests yet. That is a
+        // transport capability gap, not a policy decision: keep the edit
+        // queued instead of losing it or blaming the user's session.
+        if (message.includes("native request is not allowed")) break;
+        rejection = { action, message };
+        break;
+      }
+      const remaining = (await storageGet("pending_sync_actions")) ?? [];
+      await storageSet(
+        "pending_sync_actions",
+        remaining.filter((queued) => queued.id !== action.id)
+      );
+    }
+  });
+
+  if (rejection) {
+    const failed = rejection as { action: PendingSyncAction; message: string };
+    await withLock(async () => {
+      await revertAction(failed.action);
+      const remaining = (await storageGet("pending_sync_actions")) ?? [];
+      await storageSet(
+        "pending_sync_actions",
+        remaining.filter((queued) => queued.id !== failed.action.id)
+      );
+      await storageSet("sync_error", failed.message);
+    });
+    await requestReconcile();
+    throw new Error(failed.message);
+  }
+}
+
+interface SiteListMutation {
+  type?: string;
+  domain?: string;
+  id?: number;
+}
+
+/**
+ * One popup list edit. The optimistic write and the queue entry are committed
+ * under the mutation lock, then the queue is handed to the native host. A
+ * service rejection throws after undoing the local change so the popup can
+ * show the service's explanation.
+ */
+export async function mutateSiteList(message: SiteListMutation): Promise<number | null> {
+  const blocklist = message.type === "list:add-blocklist" || message.type === "list:remove-blocklist";
+  const whitelist = message.type === "list:add-whitelist" || message.type === "list:remove-whitelist";
+  if (!blocklist && !whitelist) throw new Error("Unknown list mutation");
+
+  const domain = message.domain;
+  if (!domain) throw new Error("Missing domain");
+
+  const isAdd = (message.type ?? "").startsWith("list:add-");
+  const key: "blocklist" | "whitelist" = blocklist ? "blocklist" : "whitelist";
+
+  // The extension refuses to loosen an active session before the service ever
+  // sees the request, so the user gets an immediate explanation.
+  const active = await storageGet("active_session");
+  if (active?.status === "active") {
+    if (key === "blocklist" && !isAdd) {
+      throw new Error("Cannot remove blocked sites while a focus session is active");
+    }
+    if (key === "whitelist" && isAdd) {
+      throw new Error("Cannot add allowed sites while a focus session is active");
+    }
+  }
+
+  const id = typeof message.id === "number" ? message.id : Date.now();
+  await withLock(async () => {
+    const list = (await storageGet(key)) ?? [];
+    if (isAdd) {
+      if (list.some((entry) => entry.domain === domain)) {
+        throw new Error(`Domain already in ${key}`);
+      }
+      await storageSet(key, [...list, { id, domain }]);
+    } else {
+      await storageSet(
+        key,
+        list.filter((entry) => entry.domain !== domain && entry.id !== id)
+      );
+    }
+
+    const action: PendingSyncAction = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      type: `${isAdd ? "add" : "remove"}_${key}` as PendingSyncAction["type"],
+      domain,
+      timestamp: Date.now(),
+    };
+    await storageSet("pending_sync_actions", [
+      ...((await storageGet("pending_sync_actions")) ?? []),
+      action,
+    ]);
+  });
+
+  await flushPendingSyncActions();
+  return isAdd ? id : null;
+}
+
 async function handleBackgroundMessage(message: unknown): Promise<unknown> {
-  const request = message as { type?: string; mode?: string; duration_minutes?: number; preset_id?: string };
+  const request = message as {
+    type?: string;
+    mode?: string;
+    duration_minutes?: number;
+    preset_id?: string;
+    policy?: NativePolicy;
+    domain?: string;
+    id?: number;
+  };
   switch (request?.type) {
     case "session:start":
       return startSession(
@@ -902,6 +1123,15 @@ async function handleBackgroundMessage(message: unknown): Promise<unknown> {
       return expireSession().then(() => null);
     case "native:check":
       return checkNativePolicy();
+    case "native:policy":
+      // Test/mock bridge: lets a simulated desktop service push a snapshot
+      // through the same reconciliation path a real native port uses.
+      return syncNativePolicy(request.policy as NativePolicy).then(() => null);
+    case "list:add-blocklist":
+    case "list:remove-blocklist":
+    case "list:add-whitelist":
+    case "list:remove-whitelist":
+      return mutateSiteList(request);
     default:
       throw new Error(`Unknown background message type`);
   }
@@ -1110,13 +1340,14 @@ export async function syncNativePolicy(policy: NativePolicy): Promise<void> {
     // A verified answer arrived, so any past failure streak is over.
     await setIfChanged("mirror_unverified_since", null);
 
-    if (!policy.active || !policy.mode) {
-      // Issue #68: when no session is active, persist the desktop's live
-      // blocklist/whitelist into chrome.storage.local so the popup always
-      // reflects what the desktop has configured — even without a running session
-      // and after a browser restart.
-      const desktopBlocklist = Array.isArray(policy.blocklist) ? policy.blocklist : [];
-      const desktopWhitelist = Array.isArray(policy.whitelist) ? policy.whitelist : [];
+    // Issue #68/#69: the desktop snapshot is authoritative for the popup's
+    // list keys, in and out of a session. A queued local edit has not reached
+    // the service yet, so let it win until it is acknowledged — otherwise a
+    // push would silently erase the user's last action.
+    const pending = (await storageGet("pending_sync_actions")) ?? [];
+    if (pending.length === 0 && Array.isArray(policy.blocklist) && Array.isArray(policy.whitelist)) {
+      const desktopBlocklist = policy.blocklist;
+      const desktopWhitelist = policy.whitelist;
 
       // Convert string[] → {id, domain}[] using a stable hash-based id so the
       // same domain always maps to the same id (avoids spurious storage churn).
@@ -1145,7 +1376,9 @@ export async function syncNativePolicy(policy: NativePolicy): Promise<void> {
         await storageSet("blocklist", toEntries(desktopBlocklist));
         await storageSet("whitelist", toEntries(desktopWhitelist));
       }
+    }
 
+    if (!policy.active || !policy.mode) {
       if (!mirror) return;
       await clearMirror();
       await applyBlockingStateUnlocked();
@@ -1326,6 +1559,13 @@ export function connectNativePolicyPort(): void {
   nativePolicyPort = port;
 
   port.onMessage.addListener((message: unknown) => {
+    // A mutation reply and a policy push share this port. Settle an in-flight
+    // write first so a push can never be mistaken for its acknowledgment.
+    const serviceResponse = serviceResponseFromNativeMessage(message);
+    if (serviceResponse) {
+      settleNativeRequest(serviceResponse);
+      return;
+    }
     const policy = policyFromNativeMessage(message);
     if (!policy) return;
     nativePortFailures = 0;
@@ -1336,6 +1576,7 @@ export function connectNativePolicyPort(): void {
 
   port.onDisconnect.addListener(() => {
     const reason = chrome.runtime.lastError?.message;
+    settleNativeRequest(new Error("native service unavailable"));
     if (nativePolicyPort === port) nativePolicyPort = null;
     nativePortFailures += 1;
     if (nativePortFailures === 1) {
@@ -1357,6 +1598,11 @@ export function connectNativePolicyPort(): void {
   } catch (error) {
     console.warn("[FocusBlocker] could not subscribe to the native policy channel:", error);
   }
+
+  // A fresh connection is the moment offline edits become deliverable.
+  void flushPendingSyncActions().catch((error: unknown) => {
+    console.warn("[FocusBlocker] queued sync rejected:", error);
+  });
 }
 
 /**
@@ -1440,9 +1686,11 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === ALARM_NATIVE_SYNC) {
     connectNativePolicyPort();
     void refreshNativePolicy();
+    void flushPendingSyncActions().catch(() => undefined);
   }
   if (alarm.name === ALARM_NATIVE_RECONNECT) {
     connectNativePolicyPort();
     void refreshNativePolicy();
+    void flushPendingSyncActions().catch(() => undefined);
   }
 });

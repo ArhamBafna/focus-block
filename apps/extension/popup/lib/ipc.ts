@@ -351,22 +351,24 @@ export const ipc = {
   addBlocklist: async (domain: string): Promise<number> => {
     const norm = normalizeDomain(domain);
     if (!norm) throw new Error("Invalid site. Use letters, numbers, dots, hyphens, or a leading * wildcard (for example, *game).");
-
-    const list = await storageGet("blocklist");
-    if (list.some((d) => d.domain === norm)) {
-      throw new Error("Domain already in blocklist");
-    }
-    const id = Date.now();
-    list.push({ id, domain: norm });
-    await storageSet("blocklist", list);
-    return id;
+    const envelope = await sendToBackground<number>({
+      type: "list:add-blocklist",
+      domain: norm,
+    });
+    return unwrap(envelope);
   },
 
   removeBlocklist: async (id: number): Promise<null> => {
-    let list = await storageGet("blocklist");
-    list = list.filter((d) => d.id !== id);
-    await storageSet("blocklist", list);
-    return null;
+    // The service keys removals by domain string: extension storage ids and
+    // database ids are unrelated. Send both so the worker can resolve the
+    // local row and still target the exact domain on the desktop.
+    const entry = (await storageGet("blocklist")).find((d) => d.id === id);
+    const envelope = await sendToBackground<null>({
+      type: "list:remove-blocklist",
+      id,
+      domain: entry?.domain,
+    });
+    return unwrap(envelope);
   },
 
   // Whitelist ────────────────────────────────────────────────────────────────
@@ -376,22 +378,21 @@ export const ipc = {
   addWhitelist: async (domain: string): Promise<number> => {
     const norm = normalizeDomain(domain);
     if (!norm) throw new Error("Invalid site. Use letters, numbers, dots, hyphens, or a leading * wildcard (for example, *game).");
-
-    const list = await storageGet("whitelist");
-    if (list.some((d) => d.domain === norm)) {
-      throw new Error("Domain already in whitelist");
-    }
-    const id = Date.now();
-    list.push({ id, domain: norm });
-    await storageSet("whitelist", list);
-    return id;
+    const envelope = await sendToBackground<number>({
+      type: "list:add-whitelist",
+      domain: norm,
+    });
+    return unwrap(envelope);
   },
 
   removeWhitelist: async (id: number): Promise<null> => {
-    let list = await storageGet("whitelist");
-    list = list.filter((d) => d.id !== id);
-    await storageSet("whitelist", list);
-    return null;
+    const entry = (await storageGet("whitelist")).find((d) => d.id === id);
+    const envelope = await sendToBackground<null>({
+      type: "list:remove-whitelist",
+      id,
+      domain: entry?.domain,
+    });
+    return unwrap(envelope);
   },
 
   // Temporary allowlist - persists locally until its expiry timestamp.
@@ -554,6 +555,13 @@ export const ipc = {
   updateSettings: async (settings: AppSettings): Promise<null> => {
     await storageSet("settings", settings);
     return null;
+  },
+
+  /** Consume a rejection from a queue flush that happened while popup was closed. */
+  takeSyncError: async (): Promise<string | null> => {
+    const message = await storageGet("sync_error");
+    if (message) await storageSet("sync_error", null);
+    return message ?? null;
   },
 
   checkNativePolicy: async (): Promise<boolean> => {

@@ -76,6 +76,9 @@ export default function Whitelist() {
 
   useEffect(() => {
     void fetchDomains();
+    ipc.takeSyncError().then((message) => {
+      if (message) setError(message);
+    }).catch(() => undefined);
     const interval = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(interval);
   }, []);
@@ -210,7 +213,15 @@ export default function Whitelist() {
             {domains.map((entry) => (
               <div key={entry.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "8px" }}>
                 <span style={{ fontSize: "13px", fontWeight: 500, color: "var(--color-vast)", overflowWrap: "anywhere" }}>{entry.domain}</span>
-                <button aria-label={`Remove ${entry.domain}`} onClick={async () => { await ipc.removeWhitelist(entry.id); await fetchDomains(); }} style={removeButtonStyle}>
+                <button aria-label={`Remove ${entry.domain}`} onClick={async () => {
+                  setError(null);
+                  try {
+                    await ipc.removeWhitelist(entry.id);
+                    await fetchDomains();
+                  } catch (e: any) {
+                    setError(e?.message || String(e));
+                  }
+                }} style={removeButtonStyle}>
                   <Trash size={14} />
                 </button>
               </div>
