@@ -1,51 +1,43 @@
 # Domain Docs
 
-How the engineering skills should consume this repo's domain documentation when exploring the codebase.
+How the engineering skills consume this repo's domain documentation when exploring the codebase, and which skills write it.
+
+## Layout: single-context
+
+This repo has one context. Domain language and decisions live at the root:
+
+```
+/
+├── GLOSSARY.md              ← the project's vocabulary
+├── docs/adr/                ← decisions, numbered 0001, 0002, …
+│   └── 0001-two-way-blocklist-sync.md
+├── apps/                    ← desktop app + Chrome extension
+└── crates/                  ← Rust core, store, service
+```
+
+A `GLOSSARY-MAP.md` at the root would mean multiple contexts (one `GLOSSARY.md` + `docs/adr/` per context). There isn't one; don't create one unless the repo genuinely splits into separate contexts.
 
 ## Before exploring, read these
 
-- **`CONTEXT.md`** at the repo root, or
-- **`CONTEXT-MAP.md`** at the repo root if it exists: it points at one `CONTEXT.md` per context. Read each one relevant to the topic.
-- **`docs/adr/`**: read ADRs that touch the area you're about to work in. In multi-context repos, also check `src/<context>/docs/adr/` for context-scoped decisions.
+- **`GLOSSARY.md`** at the repo root: the canonical terms for this project.
+- **`docs/adr/`**: ADRs touching the area you're about to work in. List the filenames and read the relevant ones (there is one today).
 
-If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
+If a file doesn't exist, **proceed silently**. Don't flag its absence and don't suggest creating it upfront.
 
-## File structure
+## Who writes these files
 
-Single-context repo (most repos):
-
-```
-/
-├── CONTEXT.md
-├── docs/adr/
-│   ├── 0001-event-sourced-orders.md
-│   └── 0002-postgres-for-write-model.md
-└── src/
-```
-
-Multi-context repo (presence of `CONTEXT-MAP.md` at the root):
-
-```
-/
-├── CONTEXT-MAP.md
-├── docs/adr/                          ← system-wide decisions
-└── src/
-    ├── ordering/
-    │   ├── CONTEXT.md
-    │   └── docs/adr/                  ← context-specific decisions
-    └── billing/
-        ├── CONTEXT.md
-        └── docs/adr/
-```
+- **`/domain-modeling`** is the active discipline: it challenges terms, updates `GLOSSARY.md` inline the moment a term is resolved, and offers an ADR only when a decision is hard to reverse, surprising without context, and the result of a real trade-off.
+- **`/grill-with-docs`** runs `/grilling` + `/domain-modeling` together, so a design interview leaves the glossary and ADRs updated as it goes.
+- Formats: the `domain-modeling` skill's `GLOSSARY-FORMAT.md` and `ADR-FORMAT.md`.
 
 ## Use the glossary's vocabulary
 
-When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in `CONTEXT.md`. Don't drift to synonyms the glossary explicitly avoids.
+When output names a domain concept (an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in `GLOSSARY.md`. Don't drift to synonyms.
 
-If the concept you need isn't in the glossary yet, that's a signal: either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`).
+If the concept you need isn't in the glossary yet, that's a signal: either you're inventing language the project doesn't use (reconsider) or it's a real gap (note it for `/domain-modeling`).
 
 ## Flag ADR conflicts
 
-If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:
+If output contradicts an existing ADR, surface it explicitly rather than silently overriding:
 
-> _Contradicts ADR-0007 (event-sourced orders), but worth reopening because…_
+> _Contradicts ADR-0001 (two-way blocklist sync), but worth reopening because…_

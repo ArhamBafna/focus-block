@@ -65,3 +65,10 @@ graphify-out/
 # Temp
 /demo-vid/
 /scratch/
+
+# Private until the fixes land: the weakness list and the session handoff
+docs/security-audit/
+docs/handoff.md
+
+# Vendored skill library: no licence, not on the build path, not redistributed
+bug-hunter-skills/

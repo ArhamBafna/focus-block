@@ -40,14 +40,13 @@ All runnable scripts live in `scripts/`:
 
 ## Agent skills
 
-
 ### Issue tracker
 
 Issues live in GitHub Issues (`ArhamBafna/focus-block`) via the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Domain docs
 
-See `docs/agents/domain.md`.
+Single-context: `GLOSSARY.md` + `docs/adr/` at the repo root, written by `/domain-modeling` (directly or via `/grill-with-docs`). See `docs/agents/domain.md`.
 
 ## Test Map
 

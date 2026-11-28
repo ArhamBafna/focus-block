@@ -1,19 +1,35 @@
-# Domain Glossary
+# Focus Block
 
-## Focus Session
+A distraction blocking service: timed focus sessions and schedules that block distracting sites and applications across a desktop app and a Chrome extension.
+
+## Language
+
+**Focus Session**:
 An active timed period during which distracting sites and applications are blocked.
 
-## Blocklist
+**Blocklist**:
 A set of domain rules and application targets that are restricted during a focus session or standard blocking schedule.
 
-## Whitelist / Allowlist
+**Whitelist / Allowlist**:
 An explicit set of allowed domains that bypass restrictions during standard blocklist mode, or the sole permissible domains during lockdown mode.
 
-## Native Messaging Bridge
-The local communication channel linking the Chrome browser extension to the desktop daemon (`focus-service` / `focus-native-host`) over standard input/output.
+**Native Messaging Bridge**:
+The local communication channel linking the Chrome browser extension to the desktop daemon.
 
-## Offline Action Queue
+**Offline Action Queue**:
 A persistent FIFO list in the Chrome extension holding site additions and removals enacted while the desktop background service is disconnected, replayed automatically upon reconnection.
 
-## Session Lock
-A policy state during an active session where list modifications (specifically removals of blocked sites) are prohibited across both desktop and browser interfaces.
+**Session Authority**:
+The component that owns a running focus session and enforces its lock: the desktop background service for a session started in the desktop app, the extension's background worker for a session started in the popup. Neither can end a session the other owns.
+
+**Session Lock**:
+The rule that, while a focus session runs, nothing that would loosen it can change: no blocked site removed, no allowed site added or removed, no app-block target removed, no temporary allow created, and no edit or deletion of the schedule driving the session. The refusal names the action and tells the user to stop the session first. The session authority enforces the lock; screens only present it.
+
+**Challenge**:
+The obstacle a session authority requires before it will end a running session, of the type the user configured (countdown, typing, pattern, maths, reflection).
+
+**Challenge Pass**:
+The authority's record that a challenge was completed for one session. The authority mints it, it is single use, it is bound to that session, it expires, and no screen can create one. A stop request carries a pass, never a claim that one was earned.
+
+**Temporary Allow**:
+A time-boxed exception for one site or one app target during a session, for a duration the user picks (1–60 seconds, 1–60 minutes, or 1–24 hours). It is the one frictioned door in the session lock: a wait of 30 seconds that grows by 30 for each allow already made in the session, then the site or the app, then a written reason. Five per session, shared by sites and apps; the sixth is refused. It never outlives the session, and it is recorded with its reason in history.
