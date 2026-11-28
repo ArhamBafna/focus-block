@@ -36,3 +36,6 @@ The authority's record that a challenge was completed for one session. The autho
 
 **Temporary Allow**:
 A time-boxed exception for one site or one app target during a session, for a duration the user picks (1–60 seconds, 1–60 minutes, or 1–24 hours). It is the one frictioned door in the session lock: a wait of 30 seconds that grows by 30 for each allow already made in the session, then the site or the app, then a written reason. Five per session, shared by sites and apps; the sixth is refused. It never outlives the session, and it is recorded with its reason in history.
+
+**Stop Suppression**:
+The record that a schedule which started a focus session may not start another one for the rest of its window, so stopping a session at 10:00 does not buy a fresh start seconds later. It is held per schedule and ends at that schedule's current end time: deleting the schedule clears it, and editing the end time moves it. It survives a restart, and it produces no user-facing text.
