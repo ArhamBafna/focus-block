@@ -20,7 +20,7 @@
     "framer-motion": "^12.42.2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "react-router-dom": "^7.18.1",
+    "react-router-dom": "^7.18.7",
     "tailwindcss": "^4.3.2"
   },
   "devDependencies": {
@@ -33,7 +33,7 @@
     "@vitejs/plugin-react": "^4.6.0",
     "happy-dom": "^21.0.3",
     "typescript": "~5.8.3",
-    "vite": "^7.0.4",
-    "vitest": "^4.1.11"
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12"
   }
 }
