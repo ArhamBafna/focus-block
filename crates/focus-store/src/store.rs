@@ -430,7 +430,9 @@ impl FocusStore {
                 mode_str,
                 session.started_at.to_rfc3339(),
                 session.ended_at.map(|t| t.to_rfc3339()),
-                session.planned_duration_sec,
+                i64::try_from(session.planned_duration_sec).map_err(|_| {
+                    StoreError::Message("planned_duration_sec exceeds SQLite INTEGER range".into())
+                })?,
                 status_str,
                 serde_json::to_string(&session.blocklist_snapshot)?,
                 serde_json::to_string(&session.whitelist_snapshot)?,
@@ -643,7 +645,7 @@ fn row_to_session(row: &rusqlite::Row<'_>) -> Result<Session, StoreError> {
                 .ok()
                 .map(|d| d.with_timezone(&Utc))
         }),
-        planned_duration_sec: row.get(5)?,
+        planned_duration_sec: row.get::<_, i64>(5)? as u64,
         status,
         blocklist_snapshot: blocklist,
         whitelist_snapshot: whitelist,
