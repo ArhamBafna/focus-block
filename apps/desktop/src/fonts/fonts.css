@@ -1,0 +1,22 @@
+/*
+ * Self-hosted font faces (latin subsets, variable weight).
+ * Loaded by the desktop bundle so the app renders correct typography fully
+ * offline — this is what removes the product's only outbound request
+ * (FB-SEC-016 / FB-SEC-035).
+ */
+
+@font-face {
+  font-family: "Figtree";
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url("./figtree-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "EB Garamond";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("./eb-garamond-latin.woff2") format("woff2");
+}

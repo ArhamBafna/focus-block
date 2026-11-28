@@ -1,0 +1,9 @@
+# Keep CI action pins current. Every action in `.github/workflows/` is pinned to
+# a commit, so a new release only reaches the runners when Dependabot opens a pull
+# request that says which commit it is (FB-SEC-023).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

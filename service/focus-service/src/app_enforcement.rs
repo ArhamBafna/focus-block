@@ -51,6 +51,11 @@ mod windows {
 
     const FALLBACK_POLL_INTERVAL: Duration = Duration::from_millis(2500);
 
+    /// How many times a lost kernel subscription is re-established before the
+    /// enforcer stops trying and reports the degraded polling mode for the rest of
+    /// the session. Unbounded retries would spin a thread per second.
+    const MAX_RESUBSCRIBE_ATTEMPTS: u32 = 3;
+
     /// How long a watcher is given to notice its stop flag before the caller
     /// joins it. `Enumerator::Next` uses a 500ms timeout, so a healthy watcher
     /// exits well inside this budget.
@@ -465,6 +470,7 @@ mod windows {
         last_blocked: Arc<Mutex<Option<BlockedAppEvent>>>,
         is_using_fallback: bool,
         last_fallback_poll: Option<Instant>,
+        resubscribe_attempts: u32,
     }
 
     impl Default for AppEnforcer {
@@ -477,6 +483,7 @@ mod windows {
                 last_blocked: Arc::new(Mutex::new(None)),
                 is_using_fallback: false,
                 last_fallback_poll: None,
+                resubscribe_attempts: 0,
             }
         }
     }
@@ -591,11 +598,39 @@ mod windows {
         }
 
         pub fn tick(&mut self) -> Result<(), String> {
-            if let Some(handle) = &self.watcher_handle {
-                if handle.is_finished() && !self.is_using_fallback {
-                    warn!("Process event watcher thread terminated unexpectedly; switching to polling fallback");
-                    self.is_using_fallback = true;
-                    self.last_fallback_poll = Some(Instant::now());
+            // A subscription that is still alive earns back one attempt, so a single
+            // WMI restart during a long session does not exhaust the budget while a
+            // thread that dies immediately on every retry does.
+            if self.watcher_handle.as_ref().is_some_and(|handle| !handle.is_finished())
+                && self.resubscribe_attempts > 0
+            {
+                self.resubscribe_attempts -= 1;
+            }
+
+            // The kernel subscription can die underneath a running session — a WMI
+            // restart, a provider fault. Re-establish it, and only when that keeps
+            // failing stop and report the degraded polling mode. The old code left
+            // `is_using_fallback` alone, so `mode()` kept answering `kernel_events`
+            // while nothing was enforcing (FB-BY-014).
+            if self.watcher_handle.as_ref().is_some_and(|handle| handle.is_finished()) {
+                if self.resubscribe_attempts >= MAX_RESUBSCRIBE_ATTEMPTS {
+                    if !self.is_using_fallback {
+                        warn!(concat!(
+                            "Process event watcher is gone and re-subscription is exhausted; ",
+                            "enforcement is degraded to polling"
+                        ));
+                        self.is_using_fallback = true;
+                        self.last_fallback_poll = Some(Instant::now());
+                    }
+                } else {
+                    self.resubscribe_attempts += 1;
+                    warn!("Process event watcher thread terminated unexpectedly; re-subscribing");
+                    let targets = self.targets.clone();
+                    if let Err(error) = self.apply(&targets) {
+                        warn!(
+                            "Re-subscribing the kernel process watcher failed ({error}); enforcement is degraded to polling"
+                        );
+                    }
                 }
             }
 
@@ -635,6 +670,7 @@ mod windows {
             }
             self.is_using_fallback = false;
             self.last_fallback_poll = None;
+            self.resubscribe_attempts = 0;
             Ok(())
         }
 
@@ -865,6 +901,24 @@ mod windows {
             assert!(matchers
                 .matches(Some(Path::new(&long_path)), None)
                 .is_some());
+        }
+
+        #[test]
+        fn test_enforcement_mode_never_claims_kernel_events_while_degraded() {
+            let mut enforcer = AppEnforcer::default();
+            assert_eq!(enforcer.mode(), EnforcementMode::Inactive);
+
+            // Targets present but the kernel subscription gone must read as the
+            // degraded mode, never as `kernel_events`.
+            enforcer.targets = vec![AppBlockTarget::Package {
+                package_family_name: "test_family_8wekyb3d8bbwe".into(),
+            }];
+            enforcer.is_using_fallback = true;
+            assert_eq!(enforcer.mode(), EnforcementMode::PollingFallback);
+
+            // Only a live kernel subscription is reported as such.
+            enforcer.is_using_fallback = false;
+            assert_eq!(enforcer.mode(), EnforcementMode::KernelEvents);
         }
 
         #[test]

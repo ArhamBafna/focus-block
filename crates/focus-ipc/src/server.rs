@@ -49,6 +49,10 @@ mod imp {
                 bInheritHandle: 0,
             };
             let mut options = ServerOptions::new();
+            // Only a process on this machine may connect. Without this flag the
+            // `AU` and `IU` ACEs below also admit network principals over SMB,
+            // which would put every IPC verb on the network (FB-SEC-002).
+            options.reject_remote_clients(true);
             if first {
                 options.first_pipe_instance(true);
             }

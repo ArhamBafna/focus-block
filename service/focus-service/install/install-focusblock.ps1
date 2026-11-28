@@ -36,11 +36,35 @@ $manifestDirectory = Join-Path $env:ProgramData 'FocusBlock'
 $manifestPath = Join-Path $manifestDirectory "$hostName.json"
 
 New-Item -ItemType Directory -Force -Path $manifestDirectory | Out-Null
+
+# The machine-wide folder holds the history database the SYSTEM service writes.
+# Without an explicit ACL it inherits the drive's defaults, so any local account
+# can write the native-messaging manifest (FB-SEC-003) and read the focus history
+# (FB-SEC-034). Replace inheritance so only SYSTEM and Administrators can write,
+# and grant ordinary accounts read on the two files Chrome and the desktop app
+# actually need: the manifest, and the release extension-id file. Files created
+# later, including data.db, inherit nothing from Users.
+& icacls.exe $manifestDirectory /inheritance:r | Out-Null
+& icacls.exe $manifestDirectory /grant:r 'NT AUTHORITY\SYSTEM:(OI)(CI)(F)' 'BUILTIN\Administrators:(OI)(CI)(F)' 'BUILTIN\Users:(RX)' | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to restrict permissions on $manifestDirectory."
+}
+
 $manifest = Get-Content -LiteralPath $templatePath -Raw
 $manifest = $manifest.Replace('__FOCUSBLOCK_NATIVE_HOST_PATH__', $nativeHostPath.Replace('\', '\\'))
 $manifest = $manifest.Replace('__FOCUSBLOCK_EXTENSION_ID__', $ExtensionId)
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($manifestPath, $manifest, $utf8NoBom)
+
+# Chrome reads the manifest as the signed-in user, so read access is granted on
+# this file rather than inherited from the folder.
+& icacls.exe $manifestPath /grant 'BUILTIN\Users:(R)' | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to grant read access to $manifestPath."
+}
+if (Test-Path -LiteralPath $releaseExtensionIdPath) {
+    & icacls.exe $releaseExtensionIdPath /grant 'BUILTIN\Users:(R)' | Out-Null
+}
 
 if (-not (Get-Service -Name $serviceName -ErrorAction SilentlyContinue)) {
     New-Service -Name $serviceName -BinaryPathName ('"{0}"' -f $servicePath) -DisplayName 'FocusBlock Service' -StartupType Automatic

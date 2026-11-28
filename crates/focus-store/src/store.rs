@@ -14,6 +14,11 @@ use uuid::Uuid;
 /// these rows; the getters fall back to them when a row is missing.
 const SETTING_DEFAULTS: &[(&str, &str)] = &[("os_allowlist_enabled", "true")];
 
+/// Ceiling on the blocklist and the whitelist. Comfortably inside Chrome's
+/// documented 30,000 dynamic-rule ceiling at two rules per entry, and inside the
+/// 1 MiB frame the native-messaging bridge carries the policy snapshot in.
+pub const MAX_LIST_ENTRIES: usize = 2000;
+
 pub struct FocusStore {
     conn: Connection,
     path: PathBuf,
@@ -182,6 +187,26 @@ impl FocusStore {
     fn add_domain_to(&self, table: &'static str, domain: &str) -> Result<i64, StoreError> {
         let domain =
             normalize_domain(domain).ok_or_else(|| StoreError::Message("invalid domain".into()))?;
+        // A list has a hard ceiling. Two Chrome rules are generated per entry, so
+        // an unbounded list both pushes the policy snapshot past the 1 MiB
+        // native-messaging frame cap and, in the browser, walks the whole bridge
+        // off Chrome's dynamic-rule ceiling (FB-SEC-006, FB-SEC-011). Re-adding
+        // an entry that is already present never counts against the ceiling.
+        let already_present: i64 = self.conn.query_row(
+            &format!("SELECT COUNT(*) FROM {table} WHERE domain = ?1"),
+            params![&domain],
+            |row| row.get(0),
+        )?;
+        if already_present == 0 {
+            let count: i64 = self
+                .conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))?;
+            if count >= MAX_LIST_ENTRIES as i64 {
+                return Err(StoreError::Message(format!(
+                    "this list is limited to {MAX_LIST_ENTRIES} entries"
+                )));
+            }
+        }
         self.conn.execute(
             &format!("INSERT OR IGNORE INTO {table} (domain) VALUES (?1)"),
             params![domain],

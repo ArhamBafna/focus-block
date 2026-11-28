@@ -173,6 +173,15 @@ export async function requestReconcile(): Promise<void> {
  */
 const SAFE_DOMAIN_CHARS = /^[a-z0-9.-]+$/;
 
+/**
+ * Ceiling on a stored list. Two browser rules are generated per entry, so this
+ * keeps the whole list far inside Chrome's documented 30,000 dynamic-rule
+ * ceiling and inside the policy snapshot the native bridge carries. A list that
+ * would reach the ceiling is refused when typed, not silently truncated later
+ * (FB-SEC-011).
+ */
+export const MAX_STORED_LIST_ENTRIES = 2000;
+
 export function isValidStoredDomain(domain: unknown): boolean {
   if (typeof domain !== "string") return false;
   const str = domain.toLowerCase();
@@ -203,6 +212,12 @@ export function addDomainRules(
   }
 
   const resourceTypes = [chrome.declarativeNetRequest.ResourceType.MAIN_FRAME];
+  // The block notice receives the entry the user blocked, never the address that
+  // was blocked. Substituting the whole matched URL (\0) put the path and the
+  // search terms into a browser-visible extension URL, so a blocked search was
+  // written into the URL bar and kept in browser history (FB-SEC-036).
+  const noticeLabel = domain.startsWith("*") ? domain.slice(1) : domain;
+
   if (domain.startsWith("*")) {
     const matchText = domain.slice(1);
 
@@ -214,7 +229,7 @@ export function addDomainRules(
       ruleAction = {
         type: chrome.declarativeNetRequest.RuleActionType.REDIRECT,
         redirect: {
-          regexSubstitution: `${action.redirect.url}?url=\\0`
+          regexSubstitution: `${action.redirect.url}?url=${noticeLabel}`
         }
       };
       condition = { regexFilter: regexStr, resourceTypes };
@@ -244,7 +259,7 @@ export function addDomainRules(
       ruleAction = {
         type: chrome.declarativeNetRequest.RuleActionType.REDIRECT,
         redirect: {
-          regexSubstitution: `${action.redirect.url}?url=\\0`
+          regexSubstitution: `${action.redirect.url}?url=${noticeLabel}`
         }
       };
       condition = { regexFilter: regexStr, resourceTypes };
@@ -856,6 +871,36 @@ export async function startSession(
       whitelist_snapshot: whitelist,
     };
 
+    // The rules go in first, and the install is confirmed, before the session is
+    // recorded as running. The reverse order left a session marked active with no
+    // rules behind it whenever Chrome rejected the batch, and the rejection was
+    // swallowed by the reconcile pass, so the whole session blocked nothing while
+    // the popup reported it as live (FB-SEC-011).
+    const allowDomains = (await getActiveTemporaryAllows()).map((entry) => entry.domain);
+    const extensionId = chrome.runtime.id;
+    const rules =
+      mode === "lockdown"
+        ? buildLockdownRules(whitelist, allowDomains, extensionId)
+        : buildRules(blocklist, whitelist, allowDomains, extensionId);
+
+    try {
+      await updateBlockingRules(rules);
+      const installed = await chrome.declarativeNetRequest.getDynamicRules();
+      if (installed.length < rules.length) {
+        throw new Error(
+          `Chrome accepted ${installed.length} of ${rules.length} blocking rules`
+        );
+      }
+    } catch (error) {
+      // A partial rule set must not outlive the failed start.
+      await clearAllRules().catch(() => undefined);
+      throw new Error(
+        `Blocking rules could not be installed, so the session was not started: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
+    }
+
     await storageSet("active_session", newSession);
     await applyBlockingStateUnlocked();
     return null;
@@ -1104,6 +1149,11 @@ export async function mutateSiteList(message: SiteListMutation): Promise<number 
     if (isAdd) {
       if (list.some((entry) => entry.domain === domain)) {
         throw new Error(`Domain already in ${key}`);
+      }
+      if (list.length >= MAX_STORED_LIST_ENTRIES) {
+        throw new Error(
+          `This list holds at most ${MAX_STORED_LIST_ENTRIES} sites. Two browser rules are generated per site, so a longer list would stop blocking altogether. Remove a site first.`
+        );
       }
       await storageSet(key, [...list, { id, domain }]);
     } else {

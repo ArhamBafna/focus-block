@@ -47,17 +47,30 @@
 !macro NSIS_HOOK_PREUNINSTALL
   SetShellVarContext all
 
-  ; Stop and remove FocusBlockService
+  ; Stop FocusBlockService and wait for it to actually exit. The service holds
+  ; data.db open, so deleting the database before it stops would silently fail
+  ; and leave the focus history on the machine.
   ExecWait 'sc.exe stop FocusBlockService'
+  Sleep 3000
+
+  ; Delete the machine-wide history database first, then the rest of the folder.
+  ; Delete clears the error flag on success, so a missing file is not a failure.
+  Delete "$APPDATA\FocusBlock\data.db"
+  Delete "$APPDATA\FocusBlock\data.db-wal"
+  Delete "$APPDATA\FocusBlock\data.db-shm"
+
+  ; Remove and unregister the service.
   ExecWait 'sc.exe delete FocusBlockService'
 
   ; Remove Chrome Native Messaging Host registry keys
   DeleteRegKey HKLM "Software\Google\Chrome\NativeMessagingHosts\com.focusblock.bridge"
   DeleteRegKey HKCU "Software\Google\Chrome\NativeMessagingHosts\com.focusblock.bridge"
 
-  ; Remove manifest
+  ; Remove the manifest and the rest of the machine-wide folder. The recursive
+  ; RMDir is what makes the policy's "uninstall removes everything" true; the
+  ; earlier non-recursive call left the database behind.
   Delete "$APPDATA\FocusBlock\com.focusblock.bridge.json"
-  RMDir "$APPDATA\FocusBlock"
+  RMDir /r "$APPDATA\FocusBlock"
 
   SetShellVarContext current
 !macroend
