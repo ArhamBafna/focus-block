@@ -32,7 +32,7 @@ The NSIS bundler is configured in `apps/desktop/src-tauri/tauri.conf.json`:
 ## Post-Install Hook (`nsis-hooks.nsi`)
 
 On installation:
-1. Creates `%ProgramData%\FocusBlock` (and/or `$INSTDIR`).
+1. Creates `%ProgramData%\FocusBlock` (and/or `$INSTDIR`), then sets its permissions on every install, so an upgrade also repairs an older one: full control for SYSTEM and Administrators, read-only for Users on the folder itself, and read-only for Users on the manifest, which Chrome loads as the signed-in user. Nothing created inside the folder — `data.db` above all — is reachable by another local account.
 2. Generates `com.focusblock.bridge.json` pointing to `$INSTDIR\focus-native-host.exe` with allowed origins including the stable Chrome Extension ID.
 3. Registers the native messaging host in Windows Registry:
    - `HKLM\Software\Google\Chrome\NativeMessagingHosts\com.focusblock.bridge`

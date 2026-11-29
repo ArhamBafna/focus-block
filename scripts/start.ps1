@@ -387,6 +387,31 @@ try {
         }
         if (-not $copied) { throw "Could not copy focus-service.exe to $stableService (file still in use)." }
 
+        # The service writes its database into the machine-wide folder and creates
+        # that folder on first start. Left alone it inherits C:\ProgramData's
+        # defaults, where every local account can create files and read data.db
+        # (FB-SEC-003, FB-SEC-034). Apply the installer's lock-down here too, plus
+        # full control for this account: a development service runs as the
+        # signed-in user rather than SYSTEM, so it must still be able to write.
+        # A non-elevated run cannot change an ACL it does not own, so that warns
+        # instead of stopping the launcher.
+        $dataDir = Join-Path $env:ProgramData 'FocusBlock'
+        New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+        $currentUserSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        & icacls.exe $dataDir /inheritance:r | Out-Null
+        # /grant:r keeps the inheritance flags of an entry it replaces, so drop the
+        # Users entry first; the folder grant below then stays folder-only.
+        & icacls.exe $dataDir /remove:g '*S-1-5-32-545' | Out-Null
+        & icacls.exe $dataDir /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' '*S-1-5-32-545:(RX)' "*${currentUserSid}:(OI)(CI)(F)" | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Log "Warning: could not restrict permissions on $dataDir. Another local account may be able to read the focus history." "Yellow"
+        } else {
+            # Children from an earlier run still carry the inherited Users entry, so
+            # strip every inherited entry and grant back only what the folder allows.
+            & icacls.exe "$dataDir\*" /inheritance:r /T /C | Out-Null
+            & icacls.exe "$dataDir\*" /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' "*${currentUserSid}:(F)" /T /C | Out-Null
+        }
+
         Write-Log "Launching FocusBlock Service from $stableService" "Gray"
         $serviceProcess = Start-Process -FilePath $stableService -ArgumentList "--console" -WorkingDirectory $root -WindowStyle Minimized -PassThru
 

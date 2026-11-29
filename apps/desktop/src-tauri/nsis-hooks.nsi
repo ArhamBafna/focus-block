@@ -13,8 +13,35 @@
   IfFileExists "$INSTDIR\resources\focus-service.exe" 0 +2
     CopyFiles /SILENT "$INSTDIR\resources\focus-service.exe" "$INSTDIR\focus-service.exe"
 
-  ; Create ProgramData FocusBlock directory
+  ; Create ProgramData FocusBlock directory, then lock it down. The SYSTEM
+  ; service writes the history database here and Chrome reads the manifest here,
+  ; so nobody but SYSTEM and Administrators may write. Left alone the folder
+  ; inherits C:\ProgramData's defaults, where every local account can create
+  ; files and read the database (FB-SEC-003, FB-SEC-034).
   CreateDirectory "$APPDATA\FocusBlock"
+
+  ; Runs on every install, not only when the folder is new, so upgrading a
+  ; machine installed before this hook repairs it. SIDs instead of account names,
+  ; because SYSTEM, Administrators and Users are localized on non-English
+  ; Windows. Users gets read on the folder only, with no (OI)(CI), so nothing
+  ; created inside it - data.db above all - is readable by another local account.
+  ExecWait '"$SYSDIR\icacls.exe" "$APPDATA\FocusBlock" /inheritance:r'
+  ; /grant:r keeps the inheritance flags of an entry it replaces, so a folder an
+  ; administrator once opened by hand would keep passing Users down to data.db.
+  ; Dropping the entry first makes the folder's Users grant folder-only.
+  ExecWait '"$SYSDIR\icacls.exe" "$APPDATA\FocusBlock" /remove:g *S-1-5-32-545'
+  ExecWait '"$SYSDIR\icacls.exe" "$APPDATA\FocusBlock" /grant:r *S-1-5-18:(OI)(CI)(F) *S-1-5-32-544:(OI)(CI)(F) *S-1-5-32-545:(RX)' $2
+
+  ; Children written by an earlier install still carry the inherited Users entry,
+  ; so strip every inherited entry from each of them and grant back only what the
+  ; folder now allows. The folder itself is not in the wildcard, so it keeps the
+  ; ACL set above, and an ancestor's grants cannot leak back in through /reset.
+  ExecWait '"$SYSDIR\icacls.exe" "$APPDATA\FocusBlock\*" /inheritance:r /T /C'
+  ExecWait '"$SYSDIR\icacls.exe" "$APPDATA\FocusBlock\*" /grant:r *S-1-5-18:(F) *S-1-5-32-544:(F) /T /C'
+
+  IntCmp $2 0 focusblock_acl_ok
+    DetailPrint "Warning: could not restrict permissions on $APPDATA\FocusBlock (icacls exit $2). Another local account may be able to read the focus history."
+  focusblock_acl_ok:
 
   ; Escape backslashes in $INSTDIR for valid JSON formatting
   ${WordReplace} "$INSTDIR" "\" "\\" "+" $1
@@ -31,6 +58,13 @@
   FileWrite $0 '  ]$\r$\n'
   FileWrite $0 '}$\r$\n'
   FileClose $0
+
+  ; Chrome reads the manifest as the signed-in user, and the folder's Users entry
+  ; stops at the folder, so read access is granted on the file itself. The release
+  ; extension-id file sits beside it and is read the same way when it is present.
+  ExecWait '"$SYSDIR\icacls.exe" "$APPDATA\FocusBlock\com.focusblock.bridge.json" /grant *S-1-5-32-545:(R)'
+  IfFileExists "$APPDATA\FocusBlock\focusblock-web-store-extension-id.txt" 0 +2
+    ExecWait '"$SYSDIR\icacls.exe" "$APPDATA\FocusBlock\focusblock-web-store-extension-id.txt" /grant *S-1-5-32-545:(R)'
 
   ; Register the Native Messaging Host in Windows Registry (HKLM & HKCU)
   WriteRegStr HKLM "Software\Google\Chrome\NativeMessagingHosts\com.focusblock.bridge" "" "$APPDATA\FocusBlock\com.focusblock.bridge.json"
