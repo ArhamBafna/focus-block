@@ -1,70 +1,139 @@
-# Focus Blocker — Privacy Policy
+# FocusBlock — Privacy Policy
 
-_Last updated: August 23, 2026_
+_Last updated: 29 November 2026_
 
-This policy covers the Focus Blocker browser extension. The same substance is
-shown inside the extension on its **Privacy** screen (Settings → Privacy).
+FocusBlock is a distraction blocker. This policy covers all of it: the Chrome
+extension, the Windows desktop app, the background service that runs while
+Windows is on, and the database they share on your computer.
 
-**Public URL for the Chrome Web Store dashboard:**
-`https://arhambafna.github.io/focus-block/privacy`
+The extension shows the same substance on its **Privacy** screen (Settings →
+Privacy), so the two cannot drift apart.
 
 ## Summary
 
-Focus Blocker has **no servers, no accounts, and no analytics**. Everything the
-extension records stays inside your browser on your device. Nothing is
-collected, transmitted, sold, or shared — ever.
+FocusBlock has no accounts, no servers and no analytics. It keeps a record of
+your own focus sessions on your own computer — which sites and apps a session
+held you away from, and when the session ran — and sends nothing anywhere. There
+is no company server to send it to.
 
-## What we collect
+## What is recorded
 
-**Nothing.** The extension does not collect personal data, browsing history,
-page contents, or usage statistics. There is no remote endpoint to send data to.
+- **Your lists:** the sites you block, the sites you allow, and any
+  time-boxed allow you create.
+- **Your schedules and settings:** the blocking windows you configure, and your
+  stop-challenge preferences.
+- **Session records:** when a session started and ended, how long it was planned
+  to last, how it ended, and the lists that were in force during it.
+- **Blocked apps:** the applications you asked a session to close, stored as the
+  file's path and an identity fingerprint of that file.
+- **Installed applications:** the desktop app lists the applications on your
+  computer, and reads their icon images, so you can pick one to block. This list
+  is read when the picker opens; it is not stored and not sent anywhere.
 
-## What stays on your device
+What is not recorded: page contents, the addresses of pages you visit, search
+terms, keystrokes, screenshots, or activity on any site you did not block. The
+extension has no permission to read the pages you visit and no code that would.
 
-The extension saves your settings locally using your browser's built-in
-storage (`chrome.storage.local`). This never leaves your device:
+## Where it lives
 
-- **Blocklist and allow list** — the sites you choose to block or allow.
-- **Temporary allows** — time-boxed exceptions you create.
-- **Schedules** — the blocking windows you configure.
-- **Session history** — start/stop times of your own focus sessions.
-- **Settings** — your stop-challenge preferences.
+**When FocusBlock runs in Chrome only**, everything above stays in the browser's
+own storage, inside your Chrome profile.
 
-## How the permissions are used
+**When the desktop app is installed**, the extension hands your block and allow
+lists, and the settings of a session the desktop started, to the desktop program
+on the same computer. That is what makes a blocked site stay blocked whichever
+part of FocusBlock you started the session from. Those lists, the blocked apps
+and the session records are kept in one database on the machine:
 
-- **Block sites (declarativeNetRequest + host permissions):** the network-level
-  rules that redirect blocked sites while a session runs. This is the core
-  feature; it operates entirely inside your browser.
-- **Storage:** keeps the lists and settings above on your device.
-- **Alarms:** ends sessions and activates schedules at the right time.
+```
+%ProgramData%\FocusBlock\data.db
+```
 
-The extension does not read page contents, does not inject scripts into pages,
-and does not monitor activity outside of enforcing your own block rules.
+That file is machine-wide rather than per-user, because the background service
+runs as the Windows system account and has to read it while nobody is signed in
+to the desktop app.
 
-## Sharing
+The transfer between the two is inside your computer. It does not pass through
+any network, and no outside party is involved.
 
-We do not share, sell, rent, or transfer any data. There is no third party to
-share it with.
+## Who can read it
 
-## Retention
+The database is created in a folder whose permissions the installer sets at
+install time, so it is readable by the Windows system account and by
+administrator accounts only.
 
-Your data is kept only until you remove it:
+On a shared computer this has one consequence worth stating plainly: **another
+administrator account on that computer can read your focus history**, including
+the sites a session held you away from. If you would not want a second
+administrator on the machine to see that, install FocusBlock on a machine you
+control.
 
-- Clear session history anytime from the **History** tab.
-- Remove individual sites from the **Block** / **Allow** tabs.
-- Delete schedules from the **Schedule** tab.
+Data held inside your Chrome profile is readable by any program running as your
+Windows user, which is how browser storage works for every extension.
 
-## Deletion
+## What leaves your computer
 
-Uninstalling the extension removes **all** stored data permanently. There is
-nothing left on any server, because there are no servers.
+Nothing. FocusBlock sends no data off the machine: there is no analytics, no
+crash reporting, no advertising, no usage counting, no update check, and no
+account or licence server. The app's fonts are shipped inside it, so it makes no
+request to a font service either.
+
+Two things follow from that, and both are deliberate:
+
+- **Nothing is sold or shared**, because there is nothing to sell or share and no
+  third party in the picture.
+- **Nothing is used to work out your creditworthiness**, or for lending, or for
+  anything other than blocking the sites and apps you chose.
+
+## Retention and deletion
+
+Everything is kept until you delete it. There is no expiry you cannot see.
+
+- **Session history, either surface:** the History screen clears it. The desktop
+  app's History screen clears the machine-wide database; the extension's History
+  screen clears the browser copy.
+- **Lists and schedules:** remove an entry and it is gone from both surfaces the
+  next time they sync.
+- **Uninstalling the desktop app** stops and removes the background service,
+  deletes `data.db`, and removes the machine-wide folder and the Chrome bridge
+  registration. It needs administrator rights, which the installer already asks
+  for.
+- **Uninstalling the extension** removes everything in the browser. It does not
+  touch the machine-wide database, because that belongs to the desktop app.
+- **Deleting it by hand:** remove `%ProgramData%\FocusBlock\data.db` after
+  uninstalling, or after stopping the FocusBlockService service, if you want the
+  file gone immediately. The policy says where it is so that this is possible
+  without a support request.
+
+## Permissions, and what each one is for
+
+The extension asks for four permissions and one host permission, and each has
+exactly one job:
+
+- **Block sites** (`declarativeNetRequest`, host access to all sites) — installs
+  the network rules that send the sites you blocked to a reminder page while a
+  session runs, and removes them when it ends. Host access to all sites is needed
+  because you may block any site you choose. The permission is used to redirect
+  those requests and for nothing else; the extension does not read page content
+  and does not inject scripts.
+- **Storage** — keeps your lists, schedules and history in the browser.
+- **Alarms** — ends sessions and starts and stops scheduled windows on time,
+  including after the browser restarts.
+- **Native messaging** — talks to the desktop program on the same computer, so a
+  session started in one surface applies in both. It connects to a program
+  installed on this machine; it does not open a connection to the internet.
+
+The desktop app needs administrator rights for its installer because it installs
+the background service, which is what closes blocked applications and keeps a
+session running after the app window is closed. The stop-challenge and session
+lock are enforced there, not by the window you look at.
 
 ## Changes
 
-Material changes to this policy will be reflected in the extension's release
-notes and on this page with a new "last updated" date.
+When this policy changes materially, the date at the top changes and the change
+is described in the release notes of the version that made it.
 
 ## Contact
 
-Questions or concerns? Open an issue at
+Questions about this policy, or a request about your data: open an issue at
 [github.com/ArhamBafna/focus-block/issues](https://github.com/ArhamBafna/focus-block/issues).

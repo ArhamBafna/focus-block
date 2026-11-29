@@ -11,13 +11,14 @@ Package the upload zip, copy-paste the fields below, submit.
    (sign in with the Google account that should own the listing).
 2. **Pay the one-time registration fee:** $5.00 USD, prompted on first publish.
 3. **Verify a contact email** when prompted (used by CWS for review contact).
-4. **Host the privacy policy on GitHub Pages** (required for the dashboard's
-   privacy policy URL field):
-   - Repo → Settings → Pages → Source: `main` branch, `/docs` folder.
-   - `docs/privacy.md` then renders at:
-     **https://arhambafna.github.io/focus-block/privacy**
-   - Confirm the URL loads before submitting (GitHub Pages can take a minute
-     on first enable).
+4. **Host the privacy policy on the project's own domain.** The dashboard's
+   privacy policy URL field must point at a page that resolves in a logged-out
+   browser, so the listing cannot be submitted until that domain exists.
+   - The policy text is `docs/privacy.md` in this repo: publish that file at
+     `https://<domain>/privacy` when the domain is bought.
+   - GitHub Pages is deliberately not used. Do not enter the URL in the
+     dashboard until the page loads publicly; a placeholder that does not
+     resolve is a rejection.
 
 ## 1. Package the upload
 
@@ -66,8 +67,11 @@ Upload exactly this artifact.
 > • Session history — see what you actually followed through on.
 >
 > PRIVATE BY DESIGN
-> No account. No servers. No analytics. Your lists, schedules, and history
-> never leave your browser. Uninstalling removes everything.
+> No account. No servers. No analytics. Your lists, schedules, and history stay
+> on your computer. With the desktop app installed, the extension shares your
+> lists with it so blocking works in both places — over a channel local to your
+> machine. Nothing is sent off your computer, and uninstalling removes what was
+> stored.
 >
 > Focus Blocker is free and open source.
 
@@ -104,6 +108,15 @@ Upload exactly this artifact.
 > deactivate scheduled blocking windows at their configured times, including
 > after the browser restarts.
 
+**`nativeMessaging`** —
+> The extension is one half of a two-part product. When the FocusBlock desktop
+> app is installed on the same machine, the two share the user's own block and
+> allow lists so that a session started in one surface applies in both: the
+> extension asks the local program for the current policy and reports list edits
+> back to it. The channel is Chrome's native-messaging connection to a program
+> installed on this computer. It is not a network connection, it sends no data
+> off the machine, and it is unused when the desktop app is not installed.
+
 **Web-accessible resources (`blocked/index.html`)** —
 > The "site blocked" page that blocked requests are redirected to must be
 > loadable from any page the user may block. It is a static page owned by the
@@ -113,9 +126,12 @@ Upload exactly this artifact.
 
 | Field | Value |
 |-------|-------|
-| Privacy policy URL | https://arhambafna.github.io/focus-block/privacy |
-| Does the item handle personal/sensitive user data? | **No** |
-| Data usage disclosures | None — all data stays on device |
+| Privacy policy URL | `https://<domain>/privacy` — fill in once the page resolves; see section 0 |
+| Does the item handle personal/sensitive user data? | **Yes** |
+| Data usage disclosures | **User activity** (session start/end times and how each session ended), and **user-provided lists** (the sites and apps the user chose to block or allow). All other categories — personally identifiable information, health, financial, authentication, personal communications, location, web history, website content — are **not** collected: the extension does not observe the pages the user visits. |
+| Sold to third parties? | **No** |
+| Used or transferred for purposes unrelated to the single purpose? | **No** |
+| Used to determine creditworthiness or for lending? | **No** |
 | Single purpose | See section 3 |
 
 ## 6. Version history entry (0.2.0)
@@ -141,11 +157,12 @@ Upload exactly this artifact.
 - [ ] `npm run build && npm run package` in `apps/extension` — zip fresh
 - [ ] Zip contains `manifest.json` at root (packaging script guarantees this)
 - [ ] Version in manifest bumped for every resubmission
-- [ ] Privacy policy URL loads (GitHub Pages enabled on `/docs`)
+- [ ] Privacy policy URL loads in a logged-out browser on the project domain
+- [ ] Policy text in `docs/privacy.md` matches the Privacy screen in the popup
 - [ ] Store icons: 128×128 uploaded (from `apps/extension/icons/icon128.png`)
 - [ ] Screenshots: 1280×800 PNGs uploaded (see `apps/extension/store-assets/`)
 - [ ] Listing copy pasted, category Productivity
-- [ ] Privacy tab: "No" to personal data handling, justifications pasted
+- [ ] Privacy tab: "Yes" to personal data handling, User activity disclosed, all four limited-use answers set, justifications pasted
 - [ ] Submit for review; first review typically 1–3 business days
 
 ## 9. After submission

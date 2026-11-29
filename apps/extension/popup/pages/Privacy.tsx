@@ -54,47 +54,76 @@ export default function Privacy() {
           Privacy
         </h1>
         <p style={{ margin: "4px 0 0", fontSize: "12px", color: "var(--color-neutral-500)" }}>
-          What Focus Blocker does — and does not do — with data.
+          What FocusBlock does — and does not do — with data.
         </p>
       </div>
 
       <div style={sectionStyle}>
         <h2 style={headingStyle}>No servers. No accounts. No analytics.</h2>
         <p style={bodyStyle}>
-          Focus Blocker has no servers and collects nothing. Everything stays
-          inside your browser on your device. Nothing is collected, transmitted,
-          sold, or shared — ever.
+          FocusBlock has no accounts, no servers and no analytics. What it records
+          about your focus sessions stays on this computer, and nothing is sent
+          anywhere.
         </p>
       </div>
 
       <div style={sectionStyle}>
-        <h2 style={headingStyle}>What stays on your device</h2>
-        <p style={bodyStyle}>Saved locally in your browser's storage:</p>
-        <ul style={{ margin: "6px 0 0", paddingLeft: "18px" }}>
+        <h2 style={headingStyle}>What this records</h2>
+        <ul style={{ margin: "0", paddingLeft: "18px" }}>
           <li style={listItemStyle}>Your block list and allow list</li>
           <li style={listItemStyle}>Temporary allow exceptions</li>
           <li style={listItemStyle}>Schedule windows you configure</li>
-          <li style={listItemStyle}>Start/stop times of your own sessions</li>
+          <li style={listItemStyle}>Start and end times of your own sessions</li>
           <li style={listItemStyle}>Stop-challenge settings</li>
         </ul>
+        <p style={{ ...bodyStyle, marginTop: "6px" }}>
+          Not recorded: page contents, the pages you visit, search terms,
+          keystrokes, or anything on a site you did not block.
+        </p>
+      </div>
+
+      <div style={sectionStyle}>
+        <h2 style={headingStyle}>Where it lives</h2>
+        <p style={bodyStyle}>
+          On its own, everything stays in Chrome's storage inside your profile.
+          With the desktop app installed, the extension gives your block and
+          allow lists to the desktop program on this same computer, so a session
+          started in either place applies in both. That copy lives in a database
+          the background service reads, at %ProgramData%\FocusBlock. The transfer
+          is inside this computer; nothing crosses a network.
+        </p>
+      </div>
+
+      <div style={sectionStyle}>
+        <h2 style={headingStyle}>Who can read it</h2>
+        <p style={bodyStyle}>
+          Browser storage is readable by any program running as your Windows
+          user. The database sits in a folder the installer restricts to the
+          Windows system account and administrators — which means that on a
+          shared computer, another administrator account can read your focus
+          history.
+        </p>
       </div>
 
       <div style={sectionStyle}>
         <h2 style={headingStyle}>How the permissions are used</h2>
         <p style={bodyStyle}>
           <strong>Block sites</strong> — network rules that redirect blocked
-          sites during a session. <strong>Storage</strong> — keeps your lists
-          and settings on this device. <strong>Alarms</strong> — ends sessions
-          and activates schedules on time. The extension never reads page
-          contents or monitors activity beyond enforcing your own block rules.
+          sites during a session; host access to all sites is needed because you
+          may block any site. <strong>Storage</strong> — keeps your lists and
+          settings on this device. <strong>Alarms</strong> — ends sessions and
+          activates schedules on time. <strong>Native messaging</strong> — talks
+          to the FocusBlock desktop program on this computer, and to nothing
+          else. The extension never reads page contents or monitors activity
+          beyond enforcing your own block rules.
         </p>
       </div>
 
       <div style={sectionStyle}>
-        <h2 style={headingStyle}>Sharing</h2>
+        <h2 style={headingStyle}>What leaves this computer</h2>
         <p style={bodyStyle}>
-          We do not share, sell, rent, or transfer any data. There is no third
-          party to share it with.
+          Nothing. No analytics, no crash reports, no update checks, no
+          advertising, and no font or script requests to any outside service.
         </p>
       </div>
 
@@ -103,8 +132,9 @@ export default function Privacy() {
         <p style={bodyStyle}>
           Data is kept only until you remove it: clear history from the History
           tab, remove sites from the Block/Allow tabs, delete schedules
-          anytime. Uninstalling the extension removes everything permanently —
-          nothing is left on a server, because there are no servers.
+          anytime. Uninstalling the extension removes the browser copy. The
+          machine-wide database belongs to the desktop app, so it is removed by
+          uninstalling that app — not by uninstalling the extension.
         </p>
       </div>
 
@@ -116,10 +146,6 @@ export default function Privacy() {
           github.com/ArhamBafna/focus-block/issues
         </p>
       </div>
-
-      <p style={{ fontSize: "10px", color: "var(--color-neutral-400)", marginTop: "4px" }}>
-        Full policy: arhambafna.github.io/focus-block/privacy
-      </p>
     </div>
   );
 }
