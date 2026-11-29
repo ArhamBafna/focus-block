@@ -39,3 +39,6 @@ A time-boxed exception for one site or one app target during a session, for a du
 
 **Stop Suppression**:
 The record that a schedule which started a focus session may not start another one for the rest of its window, so stopping a session at 10:00 does not buy a fresh start seconds later. It is held per schedule and ends at that schedule's current end time: deleting the schedule clears it, and editing the end time moves it. It survives a restart, and it produces no user-facing text.
+
+**Wildcard**:
+A blocklist, allowlist or temporary-allow entry written as a star followed by at least four characters, such as `*game`. It matches any address containing that text — in the host, the path or the search terms — and the characters counted are the ones after the star. A star with fewer than four after it is refused when typed, and every list applies the same rule.
