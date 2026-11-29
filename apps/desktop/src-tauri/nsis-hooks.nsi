@@ -25,22 +25,31 @@
   ; because SYSTEM, Administrators and Users are localized on non-English
   ; Windows. Users gets read on the folder only, with no (OI)(CI), so nothing
   ; created inside it - data.db above all - is readable by another local account.
-  ExecWait '"$SYSDIR\icacls.exe" "$APPDATA\FocusBlock" /inheritance:r'
+  ;
+  ; Grant before stripping. On an upgrade every entry here is inherited, so
+  ; /inheritance:r first would empty the DACL and refuse every caller - the SYSTEM
+  ; service included - until the grant landed, and leave it that way if the
+  ; install stopped in between.
+  ExecWait '"$SYSDIR\icacls.exe" "$APPDATA\FocusBlock" /grant:r *S-1-5-18:(OI)(CI)(F) *S-1-5-32-544:(OI)(CI)(F)' $2
   ; /grant:r keeps the inheritance flags of an entry it replaces, so a folder an
   ; administrator once opened by hand would keep passing Users down to data.db.
-  ; Dropping the entry first makes the folder's Users grant folder-only.
+  ; Dropping the entry, then stripping, then re-adding it makes that grant
+  ; folder-only.
   ExecWait '"$SYSDIR\icacls.exe" "$APPDATA\FocusBlock" /remove:g *S-1-5-32-545'
-  ExecWait '"$SYSDIR\icacls.exe" "$APPDATA\FocusBlock" /grant:r *S-1-5-18:(OI)(CI)(F) *S-1-5-32-544:(OI)(CI)(F) *S-1-5-32-545:(RX)' $2
+  ExecWait '"$SYSDIR\icacls.exe" "$APPDATA\FocusBlock" /inheritance:r'
+  ExecWait '"$SYSDIR\icacls.exe" "$APPDATA\FocusBlock" /grant:r *S-1-5-32-545:(RX)' $3
 
   ; Children written by an earlier install still carry the inherited Users entry,
-  ; so strip every inherited entry from each of them and grant back only what the
-  ; folder now allows. The folder itself is not in the wildcard, so it keeps the
-  ; ACL set above, and an ancestor's grants cannot leak back in through /reset.
-  ExecWait '"$SYSDIR\icacls.exe" "$APPDATA\FocusBlock\*" /inheritance:r /T /C'
+  ; so they end up with explicit grants only. Same order, same reason: data.db is
+  ; live, and stripping first would leave it unreadable to the running service
+  ; mid-upgrade. The explicit Users read grant on the manifest survives the strip,
+  ; being explicit rather than inherited.
   ExecWait '"$SYSDIR\icacls.exe" "$APPDATA\FocusBlock\*" /grant:r *S-1-5-18:(F) *S-1-5-32-544:(F) /T /C'
+  ExecWait '"$SYSDIR\icacls.exe" "$APPDATA\FocusBlock\*" /inheritance:r /T /C'
 
-  IntCmp $2 0 focusblock_acl_ok
-    DetailPrint "Warning: could not restrict permissions on $APPDATA\FocusBlock (icacls exit $2). Another local account may be able to read the focus history."
+  IntOp $4 $2 + $3
+  IntCmp $4 0 focusblock_acl_ok
+    DetailPrint "Warning: could not restrict permissions on $APPDATA\FocusBlock (icacls exit $4). Another local account may be able to read the focus history."
   focusblock_acl_ok:
 
   ; Escape backslashes in $INSTDIR for valid JSON formatting

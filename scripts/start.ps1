@@ -398,18 +398,24 @@ try {
         $dataDir = Join-Path $env:ProgramData 'FocusBlock'
         New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
         $currentUserSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        & icacls.exe $dataDir /inheritance:r | Out-Null
+        # Grant before stripping: on an upgrade every entry is inherited, so
+        # removing inheritance first would empty the ACL and refuse every caller
+        # until the grant landed.
+        & icacls.exe $dataDir /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' "*${currentUserSid}:(OI)(CI)(F)" | Out-Null
+        $granted = $LASTEXITCODE
         # /grant:r keeps the inheritance flags of an entry it replaces, so drop the
-        # Users entry first; the folder grant below then stays folder-only.
+        # Users entry before re-adding it; the folder grant below stays folder-only.
         & icacls.exe $dataDir /remove:g '*S-1-5-32-545' | Out-Null
-        & icacls.exe $dataDir /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' '*S-1-5-32-545:(RX)' "*${currentUserSid}:(OI)(CI)(F)" | Out-Null
-        if ($LASTEXITCODE -ne 0) {
+        & icacls.exe $dataDir /inheritance:r | Out-Null
+        & icacls.exe $dataDir /grant:r '*S-1-5-32-545:(RX)' | Out-Null
+        if ($granted -ne 0) {
             Write-Log "Warning: could not restrict permissions on $dataDir. Another local account may be able to read the focus history." "Yellow"
         } else {
-            # Children from an earlier run still carry the inherited Users entry, so
-            # strip every inherited entry and grant back only what the folder allows.
-            & icacls.exe "$dataDir\*" /inheritance:r /T /C | Out-Null
+            # Children from an earlier run carry the inherited Users entry, so they
+            # end up with explicit grants only. Grant first and strip after, or a
+            # live data.db would be unreadable while the strip is in effect.
             & icacls.exe "$dataDir\*" /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' "*${currentUserSid}:(F)" /T /C | Out-Null
+            & icacls.exe "$dataDir\*" /inheritance:r /T /C | Out-Null
         }
 
         Write-Log "Launching FocusBlock Service from $stableService" "Gray"
