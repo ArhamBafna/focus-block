@@ -53,6 +53,7 @@ playwright-report/
 .cache/
 .specstory/
 .agents/
+.claude/
 skills-lock.json
 .freebuff/
 .kiro/
