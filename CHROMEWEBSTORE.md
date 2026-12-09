@@ -1,4 +1,4 @@
-# Chrome Web Store Submission — Focus Blocker
+# Chrome Web Store submission for Focus Blocker
 
 Everything needed to fill the Chrome Developer Dashboard in one sitting.
 Package the upload zip, copy-paste the fields below, submit.
@@ -28,8 +28,8 @@ npm run build
 npm run package
 ```
 
-Output: `apps/extension/releases/focus-blocker-v0.2.0.zip` — manifest at the
-zip root, runtime files only (popup, background, blocked page, icons, fonts).
+Output: `apps/extension/releases/focus-blocker-v0.2.0.zip`. The manifest sits at the
+zip root, and the archive holds runtime files only (popup, background, blocked page, icons, fonts).
 Upload exactly this artifact.
 
 ## 2. Store listing
@@ -50,26 +50,26 @@ Upload exactly this artifact.
 > away, start a session, and they stay out of reach until you're done.
 >
 > HOW IT WORKS
-> • Add sites to your blocklist — exact domains or simple wildcards.
+> • Add sites to your blocklist: exact domains or simple wildcards.
 > • Start a focus session for a set number of minutes.
 > • Blocked sites redirect to a calm reminder page while the session runs.
 > • End the session when your time is up, and everything unlocks.
 >
 > HIGHLIGHTS
-> • Lockdown mode — block everything except the sites you allow.
-> • Schedules — recurring blocking windows for your work hours, with per-weekday
+> • Lockdown mode: block everything except the sites you allow.
+> • Schedules: recurring blocking windows for your work hours, with per-weekday
 >   control and optional end dates.
-> • Temporary allows — grant yourself a short, expiring exception without
+> • Temporary allows: grant yourself a short, expiring exception without
 >   breaking the session.
-> • Stop challenges — a countdown, a typing exercise, a memory puzzle, math, or
+> • Stop challenges: a countdown, a typing exercise, a memory puzzle, math, or
 >   a reflection prompt before an early stop, so ending is a decision, not a
 >   reflex.
-> • Session history — see what you actually followed through on.
+> • Session history: see what you actually followed through on.
 >
 > PRIVATE BY DESIGN
-> No account. No servers. No analytics. Your lists, schedules, and history stay
+> No account, no servers, and no analytics. Your lists, schedules, and history stay
 > on your computer. With the desktop app installed, the extension shares your
-> lists with it so blocking works in both places — over a channel local to your
+> lists with it so blocking works in both places over a channel local to your
 > machine. Nothing is sent off your computer, and uninstalling removes what was
 > stored.
 >
@@ -83,7 +83,7 @@ Upload exactly this artifact.
 
 ## 4. Permission justifications
 
-**`declarativeNetRequest`** —
+**`declarativeNetRequest`**:
 > This permission powers the core feature. When the user starts a focus
 > session (or a scheduled window begins), the extension installs network-level
 > rules that redirect requests to the user's own blocklisted sites to an
@@ -91,24 +91,24 @@ Upload exactly this artifact.
 > removed. Rules are derived exclusively from the user's own lists; the
 > extension never observes or records network traffic.
 
-**Host permissions (`<all_urls>`)** —
+**Host permissions (`<all_urls>`)**:
 > The user can blocklist any site they choose, so blocking rules must be able
 > to apply to arbitrary sites. The permission is used only to evaluate and
 > redirect requests to blocklisted domains during an active session. The
 > extension does not read page content, does not inject scripts into pages,
 > and does not monitor browsing activity.
 
-**`storage`** —
+**`storage`**:
 > Stores the user's blocklist, allowlist, schedules, session history, and
 > settings locally on the device via chrome.storage.local. Nothing is synced
 > or transmitted.
 
-**`alarms`** —
+**`alarms`**:
 > Wakes the extension's service worker to end focus sessions and activate or
 > deactivate scheduled blocking windows at their configured times, including
 > after the browser restarts.
 
-**`nativeMessaging`** —
+**`nativeMessaging`**:
 > The extension is one half of a two-part product. When the FocusBlock desktop
 > app is installed on the same machine, the two share the user's own block and
 > allow lists so that a session started in one surface applies in both: the
@@ -117,7 +117,7 @@ Upload exactly this artifact.
 > installed on this computer. It is not a network connection, it sends no data
 > off the machine, and it is unused when the desktop app is not installed.
 
-**Web-accessible resources (`blocked/index.html`)** —
+**Web-accessible resources (`blocked/index.html`)**:
 > The "site blocked" page that blocked requests are redirected to must be
 > loadable from any page the user may block. It is a static page owned by the
 > extension and contains no user data.
@@ -126,9 +126,9 @@ Upload exactly this artifact.
 
 | Field | Value |
 |-------|-------|
-| Privacy policy URL | `https://<domain>/privacy` — fill in once the page resolves; see section 0 |
+| Privacy policy URL | `https://<domain>/privacy`. Fill in once the page resolves; see section 0 |
 | Does the item handle personal/sensitive user data? | **Yes** |
-| Data usage disclosures | **User activity** (session start/end times and how each session ended), and **user-provided lists** (the sites and apps the user chose to block or allow). All other categories — personally identifiable information, health, financial, authentication, personal communications, location, web history, website content — are **not** collected: the extension does not observe the pages the user visits. |
+| Data usage disclosures | **User activity** (session start and end times, and how each session ended), and **user-provided lists** (the sites and apps the user chose to block or allow). The extension does not collect personally identifiable information, health, financial, authentication, personal communications, location, web history, or website content, because it does not observe the pages the user visits. |
 | Sold to third parties? | **No** |
 | Used or transferred for purposes unrelated to the single purpose? | **No** |
 | Used to determine creditworthiness or for lending? | **No** |
@@ -154,7 +154,7 @@ Upload exactly this artifact.
 
 ## 8. Submission checklist
 
-- [ ] `npm run build && npm run package` in `apps/extension` — zip fresh
+- [ ] `npm run build && npm run package` in `apps/extension`. The zip must be fresh.
 - [ ] Zip contains `manifest.json` at root (packaging script guarantees this)
 - [ ] Version in manifest bumped for every resubmission
 - [ ] Privacy policy URL loads in a logged-out browser on the project domain
@@ -163,12 +163,12 @@ Upload exactly this artifact.
 - [ ] Screenshots: 1280×800 PNGs uploaded (see `apps/extension/store-assets/`)
 - [ ] Listing copy pasted, category Productivity
 - [ ] Privacy tab: "Yes" to personal data handling, User activity disclosed, all four limited-use answers set, justifications pasted
-- [ ] Submit for review; first review typically 1–3 business days
+- [ ] Submit for review; first review typically takes 1 to 3 business days
 
 ## 9. After submission
 
 - Review feedback arrives by email and in the dashboard **Item status** panel.
 - If rejected, the reviewer message names the policy section; fix, bump the
   version, repackage, resubmit.
-- Rejections most commonly cite permission justifications — keep section 4
+- Rejections most commonly cite permission justifications. Keep section 4
   answers specific and copy them verbatim.

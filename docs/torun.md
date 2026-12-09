@@ -61,6 +61,8 @@ Flags:
 - `.\scripts\test.bat -RustOnly` (`-r`): Rust core and service tests (`cargo test --workspace`)
 - `.\scripts\test.bat -ExtensionOnly` (`-e`): Extension unit tests (`npm test` in `apps/extension`)
 - `.\scripts\test.bat -DesktopOnly` (`-d`): Desktop UI tests (`npm test` in `apps/desktop`)
+- `.\scripts\test.bat -E2EOnly` (`-e2e`): Extension Playwright end-to-end tests (`tests/e2e`)
+- `.\scripts\test.bat -E2EOnly -Headed` (`-v`): Same E2E tests in a visible Chrome window
 
 ## 5. Verification
 

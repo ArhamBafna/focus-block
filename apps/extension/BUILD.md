@@ -1,4 +1,4 @@
-# Focus Blocker Chrome Extension — Build & Testing Guide
+# Focus Blocker Chrome Extension build and test guide
 
 ## Prerequisites
 
@@ -36,7 +36,7 @@ This runs three steps in sequence:
 | 2. Service worker build | `build:bg` | `vite build --config vite.config.bg.ts` | `dist/background/service-worker.js` |
 | 3. Assemble | `assemble` | `node scripts/assemble.js` | Copies `manifest.json`, `blocked/`, `icons/` into `dist/` |
 
-Final output: **`apps/extension/dist/`** — this folder is a complete Chrome extension.
+Final output: **`apps/extension/dist/`** is a complete Chrome extension.
 
 Icons live in `apps/extension/icons/` and ship with the repo. To regenerate them
 programmatically: `npm install canvas`, then `node scripts/generate-icons.js`.
@@ -87,7 +87,7 @@ npm run dev
 3. Go to **Focus** tab → click **focus** → enter minutes → **Start**
 4. Navigate to `https://reddit.com` in any Chrome tab
 5. **Expected:** See the blocked page instead of Reddit
-6. Try `https://www.reddit.com` — also blocked
+6. Try `https://www.reddit.com`. It is also blocked.
 7. Navigate to any non-blocked site → loads normally
 8. Return to popup → click **Stop Session**
 9. Navigate to `reddit.com` again → loads normally
@@ -109,7 +109,7 @@ domains on the **Allow** list and extension pages.
 
 1. Add several domains, start a session
 2. Close Chrome entirely and reopen it
-3. Open popup — all data is still there
+3. Open popup and confirm all data is still there
 4. If a session was active: service worker re-reads state and reapplies rules on startup
 
 ---
@@ -120,7 +120,7 @@ domains on the **Allow** list and extension pages.
 
 1. Go to `chrome://extensions`
 2. Find Focus Blocker → click **Service Worker** link
-3. DevTools opens for the service worker — check Console for `[FocusBlocker]` logs
+3. DevTools opens for the service worker. Check the Console for `[FocusBlocker]` logs
 
 ### Inspect storage
 

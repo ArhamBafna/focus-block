@@ -35,7 +35,7 @@
    extension, the desktop app, the store listing or the privacy policy describes how to get around
    the lock.
 7. **A temporary allow is the one frictioned door.** During a session, one site or one app target can
-   be allowed for a duration the user picks (1–60 seconds, 1–60 minutes, or 1–24 hours) through an
+   be allowed for a duration the user picks (1 to 60 seconds, 1 to 60 minutes, or 1 to 24 hours) through an
    allow door: a wait that grows by 30 seconds for each allow already made in the session (30, 60, 90,
    120, 150), then the site or the app, then a written reason. Five allows per session, shared by
    sites and apps, so a session cannot hand out ten exceptions; the sixth is refused with the count

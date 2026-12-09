@@ -31,7 +31,7 @@ Ready-made presets such as Student Study Mode, TikTok Detox, Exam Week, Deep Wor
 Allow only approved websites and apps (implemented as Lockdown Mode in both Desktop and Extension).
 
 ### Temporary Exceptions `[PARTIAL]`
-Permit specific resources temporarily while a block remains active. Implemented in the Chrome Extension Whitelist (allows a domain for 15, 30, or 60 minutes with a live countdown). Desktop does not yet support temporary allows.
+Permit specific resources temporarily while a block remains active. Implemented in the Chrome Extension Allowlist (one site for a chosen number of minutes with a live countdown). Desktop does not yet support temporary allows.
 
 ### Browser Extension Blocking `[DONE]`
 Block websites directly within the browser. Platform-exclusive to the Chrome MV3 extension.
@@ -46,11 +46,11 @@ Apply blocks across all installed browsers (Safari, Firefox, etc.). FocusBlock c
 ### Manual Focus Session `[DONE]`
 Start a focus session instantly from Desktop or Extension popup with customizable duration.
 
-### Scheduled Sessions `[PARTIAL]`
-Create future focus sessions. Implemented in Chrome Extension (allows setting start time, end time, and days of the week). Desktop app does not yet have a schedule manager.
+### Scheduled Sessions `[DONE]`
+Create future focus sessions with a start time, an end time, days of the week, and an optional end date. Implemented in the Desktop app and the Chrome Extension.
 
-### Recurring Sessions `[PARTIAL]`
-Automatically repeat focus sessions daily or weekly. Implemented in Chrome Extension with background alarms. Desktop app does not yet support recurring schedules.
+### Recurring Sessions `[DONE]`
+Automatically repeat focus sessions daily or weekly. Implemented in both surfaces with background alarms and service timers.
 
 ### Deep Work Mode / Exam Mode / Library Mode / Work Mode `[PARTIAL]`
 Specialized focus profiles. Supported via Custom Presets in the Desktop app (custom duration, mode, and target lists), but pre-packaged named modes are not yet built-in.
@@ -70,15 +70,15 @@ Sessions cannot be stopped early without completing an obstacle. Implemented in 
 
 ### Stop Challenges (Lockdown Gates) `[PARTIAL]`
 Five challenge gates are implemented in the Chrome Extension to prevent impulsive quitting:
-1. **Countdown Timer (Delay Override)**: Forces a 15s, 30s, 60s, or 120s waiting period with optional guided breathing animations.
+1. **Countdown Timer (Delay Override)**: Forces a 15, 30, 60, or 120 second waiting period with optional guided breathing animations.
 2. **Typing Challenge**: Requires typing an emotional reflection paragraph character-perfect without copy-paste.
 3. **Pattern Memory Puzzle**: 3x3 memory grid pattern replication that scrambles on mistake.
 4. **Mental Challenge (Math/Logic)**: Sequential arithmetic and logic puzzles that must all pass.
-5. **Reflection Prompt**: Requires typing 80–150 characters explaining why you are ending your focus session early.
+5. **Reflection Prompt**: Requires typing 80 to 150 characters explaining why you are ending your focus session early.
 *Note: Desktop app does not yet enforce these challenges before stopping.*
 
 ### Delay Override `[PARTIAL]`
-Require waiting before ending a session. Implemented in Chrome Extension as the Countdown Timer Challenge (15s–120s with breathing exercises). Desktop app does not yet enforce this delay.
+Require waiting before ending a session. Implemented in Chrome Extension as the Countdown Timer Challenge (15 to 120 seconds with breathing exercises). Desktop app does not yet enforce this delay.
 
 ### Force Mode `[PARTIAL]`
 Extreme anti-bypass protection. Windows background service automatically keeps enforcement running and restarts enforcer upon system/service restart. User-space anti-tamper (blocking Task Manager or uninstaller) is not implemented per product philosophy (relying on deliberate friction instead of kernel locks).
@@ -120,7 +120,7 @@ Start focus mode on all devices simultaneously.
 Pair secondary devices via direct QR scan or pairing code.
 
 ### Cloud Sync `[NOT YET]`
-Store settings securely across devices. (Concept: Anki-style peer sync — send changes to cloud queue and delete once synced to keep data stored locally).
+Store settings securely across devices. (Concept: Anki-style peer sync: send changes to a cloud queue and delete them once synced so data stays local).
 
 ---
 
@@ -234,7 +234,7 @@ Delay opening distracting apps with a short breathing task or mandatory intentio
 Reduce impulsive quits through mindful friction. Implemented in Chrome Extension (breathing countdown timer and written reflection challenge). Not in Desktop yet.
 
 ### Journaling Prompts `[PARTIAL]`
-Reflective focus prompts. Implemented in Chrome Extension Reflection Challenge (requires writing 80–150 characters before ending early).
+Reflective focus prompts. Implemented in Chrome Extension Reflection Challenge (requires writing 80 to 150 characters before ending early).
 
 ### Goal Setting Before Session `[NOT YET]`
 Declare intended task/goal before a focus session begins.
@@ -356,7 +356,7 @@ Interest-based focus groups (students, writers, developers, founders).
 Save and reuse session configurations (name, mode, duration, target lists). Implemented as Presets in the Desktop app.
 
 ### Theme Support `[DONE]`
-Curated visual styling. Both Desktop and Extension implement the dark/light design system inspired by Wispr Flow tokens.
+Curated visual styling. Both Desktop and Extension use the warm light canvas and design tokens taken from WisprFlow.
 
 ### Beginner Mode `[NOT YET]`
 Simplified user interface with minimal settings.
@@ -428,7 +428,7 @@ Works completely without an internet connection (no account login or cloud ping 
 Supports Windows desktop and Chromium-based browsers (Chrome extension). macOS, Linux, and Mobile are not yet supported.
 
 ### Fast Onboarding `[PARTIAL]`
-Quick initial setup. Single-click bundled Windows NSIS installer and Chrome Web Store direct install planned in `product-readiness.md`.
+Quick initial setup. The bundled Windows NSIS installer exists; Chrome Web Store direct install is still planned. See `docs/archive/product-readiness.md`.
 
 ### Guided Setup Wizard `[NOT YET]`
 Interactive wizard to configure initial blocklists and permissions.

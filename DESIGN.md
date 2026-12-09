@@ -1,6 +1,6 @@
 # FocusBlock Design System
 
-Mapped from WisprFlow extract (`design-extract-output/`). App UI uses product register, not marketing landing patterns.
+Mapped from a WisprFlow extract. App UI uses product register, not marketing landing patterns.
 
 ## Colors (locked)
 
@@ -21,7 +21,7 @@ Use green as primary interactive color. Use pink for selected navigation, orange
 
 ## Typography
 
-- Sans: Figtree (`@fontsource/figtree`)
+- Sans: Figtree, bundled in `apps/desktop/src/fonts/` and `apps/extension/fonts/`
 - Base: 16px, line-height relaxed
 - Display: clamp max 4rem, tracking -0.03em floor
 - Body max-width: 65ch
@@ -52,5 +52,7 @@ Use green as primary interactive color. Use pink for selected navigation, orange
 
 ## Source files
 
-- `apps/desktop/src/styles/theme.css` - Tailwind v4 @theme
-- `apps/desktop/src/styles/variables.css` - CSS custom properties
+- `apps/desktop/src/App.css` - desktop design tokens and base styles
+- `apps/desktop/src/fonts/fonts.css` - desktop font faces
+- `apps/extension/popup/App.css` - extension design tokens and base styles
+- `apps/extension/fonts/fonts.css` - extension font faces

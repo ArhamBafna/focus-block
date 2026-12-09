@@ -40,9 +40,9 @@ Start from PowerShell or double-click in File Explorer:
 | Argument | Shorthand | Description |
 |---|---|---|
 | *(none)* | *(default)* | Full system: checks tools, builds extension, starts background `focus-service`, runs desktop app |
-| `-DesktopOnly` | `-d` / `--desktop` | Background `focus-service` + start desktop UI (no extension build) |
-| `-ExtensionOnly` | `-e` / `--extension` | Build Chrome extension to `apps/extension/dist` (no admin required) |
-| `-ServiceOnly` | `-s` / `--service` | Only background `focus-service` (console mode) |
+| `-DesktopOnly` | `-d` | Background `focus-service` + start desktop UI (no extension build) |
+| `-ExtensionOnly` | `-e` | Build Chrome extension to `apps/extension/dist` (no admin required) |
+| `-ServiceOnly` | `-s` | Only background `focus-service` (console mode) |
 
 #### 2. Test (`scripts/test.bat`)
 
@@ -55,11 +55,11 @@ Runs tests. Color-coded status (exits `0` = ok, `1` = fail):
 | Argument | Shorthand | What does it test? |
 |---|---|---|
 | *(none)* | *(default)* | Runs all 4 test suites: Rust backend, Chrome extension unit, desktop app UI, Chrome extension E2E |
-| `-RustOnly` | `-r` / `--rust` | Only Rust workspace unit tests (`cargo test --workspace`) |
-| `-ExtensionOnly` | `-e` / `--extension` | Only Chrome ext unit tests (`apps/extension npm test`) |
-| `-DesktopOnly` | `-d` / `--desktop` | Only desktop app (React) UI tests (`apps/desktop npm test`) |
-| `-E2EOnly` | `-e2e` / `--e2e` | Only Chrome extension Playwright E2E suite (`tests/e2e`) |
-| `-Headed` | `-v` / `--headed` | Runs Playwright E2E tests in a visible, live Chrome browser window |
+| `-RustOnly` | `-r` | Only Rust workspace unit tests (`cargo test --workspace`) |
+| `-ExtensionOnly` | `-e` | Only Chrome ext unit tests (`apps/extension npm test`) |
+| `-DesktopOnly` | `-d` | Only desktop app (React) UI tests (`apps/desktop npm test`) |
+| `-E2EOnly` | `-e2e` | Only Chrome extension Playwright E2E suite (`tests/e2e`) |
+| `-Headed` | `-v` | Runs Playwright E2E tests in a visible, live Chrome browser window |
 
 ---
 
