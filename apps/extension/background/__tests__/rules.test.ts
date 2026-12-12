@@ -149,6 +149,7 @@ describe("requestReconcile failure handling", () => {
     dnr().getDynamicRules = () => Promise.reject(new Error("DNR exploded"));
 
     mock.data.set("active_session", {
+      kind: "manual",
       id: "s1",
       preset_id: null,
       mode: "blocklist",

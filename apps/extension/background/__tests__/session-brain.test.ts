@@ -8,7 +8,11 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { installChromeMock, type ChromeMockHandles } from "./chrome-mock";
-import type { ActiveSessionRecord, ArchivedSessionRecord } from "../service-worker";
+import type {
+  ActiveSessionRecord,
+  ArchivedSessionRecord,
+  ManualActiveSessionRecord,
+} from "../service-worker";
 
 let mock: ChromeMockHandles;
 let sw: typeof import("../service-worker");
@@ -34,8 +38,11 @@ function seedDomainList(key: "blocklist" | "whitelist", domains: string[]): void
   );
 }
 
-function makeActiveSession(overrides: Partial<ActiveSessionRecord> = {}): ActiveSessionRecord {
+function makeActiveSession(
+  overrides: Partial<ManualActiveSessionRecord> = {}
+): ManualActiveSessionRecord {
   return {
+    kind: "manual",
     id: "session-1",
     preset_id: null,
     mode: "blocklist",

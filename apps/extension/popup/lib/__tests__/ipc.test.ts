@@ -140,6 +140,7 @@ describe("getStatusSafe raw envelope", () => {
   it("returns an ok envelope wrapping the status view when storage works", async () => {
     fakeSendMessage(() => ({ response: { ok: true, result: null } }));
     mock.data.set("active_session", {
+      kind: "manual",
       id: "s1",
       preset_id: null,
       mode: "blocklist",
@@ -172,13 +173,15 @@ describe("getStatusSafe raw envelope", () => {
   });
 
   const mirror = (overrides: Record<string, unknown>) => ({
-    id: "service-sync-1",
+    kind: "desktop_mirror",
+    id: "desktop-mirror-1",
     preset_id: null,
     mode: "blocklist",
     started_at: new Date(Date.now() - 30 * 60 * 1000).toISOString(),
     planned_duration_sec: 600,
     status: "active",
     ended_at: null,
+    ends_at: null,
     blocklist_snapshot: ["news.com"],
     whitelist_snapshot: [],
     ...overrides,

@@ -90,4 +90,15 @@ describe("getStatusSafe parity", () => {
     expect(Object.keys(deskEnvelope).sort()).toEqual(["kind", "message", "ok"]);
     expect(Object.keys(extEnvelope).sort()).toEqual(["kind", "message", "ok"]);
   });
+
+  it("shares the exact same domain and date helpers across both layers", async () => {
+    installExtensionStorage("ok");
+    const [desktopMod, extensionMod] = await Promise.all([
+      import("./ipc"),
+      import("@extension-ipc"),
+    ]);
+
+    expect(desktopMod.normalizeDomain).toBe(extensionMod.normalizeDomain);
+    expect(desktopMod.isValidStoredDomain).toBe(extensionMod.isValidStoredDomain);
+  });
 });

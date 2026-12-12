@@ -11,142 +11,53 @@
  * NO UI dependencies. Pure background logic.
  */
 
-// ── Types (owned by popup/lib/storage; mirrored here for the worker bundle) ─
+import {
+  ALL_DAYS,
+  isValidStoredDomain,
+  localDateKey,
+  normalizeDomain,
+  parseTime,
+  scheduleDays,
+  validateSchedule,
+} from "@shared";
+import {
+  shouldTriggerStopChallenge,
+  type ActiveChallenge,
+  type ActiveSessionRecord,
+  type ArchivedOutcome,
+  type ArchivedSessionRecord,
+  type DesktopMirrorActiveSessionRecord,
+  type ManualActiveSessionRecord,
+  type PendingSyncAction,
+  type PendingTempAllowAttempt,
+  type Schedule,
+  type ScheduledActiveSessionRecord,
+  type SessionChallengeSnapshot,
+  type SettingsRecord,
+  type StopPassRecord,
+  type StorageData,
+  type TemporaryAllowRecord,
+} from "../shared/storage-types";
 
-export interface SessionChallengeSnapshot {
-  stop_challenge: string;
-  stop_challenge_lockdown: boolean;
-  stop_challenge_focus: boolean;
-  challenge_countdown_duration: number;
-  challenge_countdown_breathing: boolean;
-}
-
-export interface SessionTemporaryAllowLog {
-  id: string;
-  domain: string;
-  reason: string;
-  granted_at: string;
-  duration_sec: number;
-}
-
-interface SessionBase {
-  id: string;
-  preset_id: string | null;
-  mode: "blocklist" | "lockdown";
-  started_at: string;
-  planned_duration_sec: number;
-  blocklist_snapshot: string[];
-  whitelist_snapshot: string[];
-  scheduled_schedule_id?: string | null;
-  /**
-   * Mirrored desktop sessions only: the desktop session's real end time, or
-   * null when it has none. `planned_duration_sec` cannot express "no end"
-   * because it doubles as the expiry fallback for a dead mirror.
-   */
-  ends_at?: string | null;
-  challenge_settings?: SessionChallengeSnapshot;
-  temp_allow_count?: number;
-  temporary_allows?: SessionTemporaryAllowLog[];
-}
-
-/** A live session occupying the active slot. */
-export interface ActiveSessionRecord extends SessionBase {
-  status: "active";
-  ended_at: null;
-}
-
-/** Why an archived session finished. Expire completes; stop/supersede stop; schedule deletion cancels. */
-type ArchivedOutcome = "completed" | "stopped" | "cancelled";
-
-/** A finished session, as stored in history. */
-export interface ArchivedSessionRecord extends SessionBase {
-  status: ArchivedOutcome;
-  ended_at: string;
-}
-
-export interface Schedule {
-  id: string;
-  start_time: string;
-  end_time: string;
-  mode: "blocklist" | "lockdown";
-  days_of_week?: number[];
-  ends_on?: string | null;
-}
-
-export interface ActiveChallenge {
-  id: string;
-  session_id: string;
-  type: string;
-  status: "pending" | "passed";
-  minted_at: number;
-  expires_at: number;
-  countdown_duration_sec?: number;
-}
-
-export interface StopPassRecord {
-  token: string;
-  session_id: string;
-  challenge_id: string;
-  issued_at: number;
-  expires_at: number;
-  used: boolean;
-}
-
-export interface TemporaryAllowRecord {
-  id: string;
-  domain: string;
-  reason?: string;
-  created_at?: string;
-  duration_sec?: number;
-  expires_at: number;
-}
-
-export interface PendingTempAllowAttempt {
-  id: string;
-  session_id: string;
-  wait_sec: number;
-  created_at: number;
-  ready_at: number;
-  expires_at: number;
-}
-
-export interface SettingsRecord {
-  auto_start: boolean;
-  block_windows_services: boolean;
-  stop_challenge: string;
-  stop_challenge_lockdown: boolean;
-  stop_challenge_focus: boolean;
-  challenge_countdown_duration: number;
-  challenge_countdown_breathing: boolean;
-}
-
-/** A site-list edit that has not been acknowledged by the desktop service yet. */
-export interface PendingSyncAction {
-  id: string;
-  type: "add_blocklist" | "remove_blocklist" | "add_whitelist" | "remove_whitelist";
-  domain: string;
-  timestamp: number;
-}
-
-interface StorageData {
-  blocklist: { id: number; domain: string }[];
-  whitelist: { id: number; domain: string }[];
-  temporary_allowlist: TemporaryAllowRecord[];
-  schedules: Schedule[];
-  active_session: ActiveSessionRecord | null;
-  history: ArchivedSessionRecord[];
-  schedule_suppressed_until: number | null;
-  active_challenge: ActiveChallenge | null;
-  stop_pass: StopPassRecord | null;
-  pending_temp_allow: PendingTempAllowAttempt | null;
-  settings: SettingsRecord;
-  /** Epoch ms of the first native-host failure while a mirror was live. */
-  mirror_unverified_since: number | null;
-  /** Durable offline queue; the worker itself is ephemeral. */
-  pending_sync_actions: PendingSyncAction[];
-  /** Last rejection shown by the popup after a later queue flush. */
-  sync_error: string | null;
-}
+export {
+  isValidStoredDomain,
+  shouldTriggerStopChallenge,
+  type ActiveChallenge,
+  type ActiveSessionRecord,
+  type ArchivedOutcome,
+  type ArchivedSessionRecord,
+  type DesktopMirrorActiveSessionRecord,
+  type ManualActiveSessionRecord,
+  type PendingSyncAction,
+  type PendingTempAllowAttempt,
+  type Schedule,
+  type ScheduledActiveSessionRecord,
+  type SessionChallengeSnapshot,
+  type SettingsRecord,
+  type StopPassRecord,
+  type StorageData,
+  type TemporaryAllowRecord,
+};
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -232,12 +143,6 @@ export async function requestReconcile(): Promise<void> {
 // ── Rule management ──────────────────────────────────────────────────────────
 
 /**
- * Same contract as the popup's normalizeDomain validator: only plain domains
- * and leading-`*` wildcards over a safe charset may reach the rules engine.
- */
-const SAFE_DOMAIN_CHARS = /^[a-z0-9.-]+$/;
-
-/**
  * Ceiling on a stored list. Two browser rules are generated per entry, so this
  * keeps the whole list far inside Chrome's documented 30,000 dynamic-rule
  * ceiling and inside the policy snapshot the native bridge carries. A list that
@@ -245,18 +150,6 @@ const SAFE_DOMAIN_CHARS = /^[a-z0-9.-]+$/;
  * (FB-SEC-011).
  */
 export const MAX_STORED_LIST_ENTRIES = 2000;
-
-export function isValidStoredDomain(domain: unknown): boolean {
-  if (typeof domain !== "string") return false;
-  const str = domain.toLowerCase();
-
-  if (str.startsWith("*")) {
-    const matchText = str.slice(1);
-    return matchText.length >= 4 && SAFE_DOMAIN_CHARS.test(matchText);
-  }
-
-  return str.includes(".") && SAFE_DOMAIN_CHARS.test(str);
-}
 
 /** Escape every regex metacharacter so a stored entry can never corrupt a regexFilter. */
 function escapeRegex(text: string): string {
@@ -488,17 +381,6 @@ function generateSecretToken(): string {
   return `${generateToken()}-${generateToken()}`;
 }
 
-export function shouldTriggerStopChallenge(
-  mode: "blocklist" | "lockdown",
-  settings: Pick<SettingsRecord, "stop_challenge" | "stop_challenge_lockdown" | "stop_challenge_focus"> | null | undefined
-): boolean {
-  if (!settings || settings.stop_challenge === "none") return false;
-  return (
-    (mode === "lockdown" && Boolean(settings.stop_challenge_lockdown)) ||
-    (mode === "blocklist" && Boolean(settings.stop_challenge_focus))
-  );
-}
-
 async function getSettingsUnlocked(): Promise<SettingsRecord> {
   const stored = await storageGet("settings");
   if (!stored || typeof stored !== "object") {
@@ -568,27 +450,6 @@ async function scheduleTemporaryAllowExpiry(entries: { expires_at: number }[]): 
 
 // ── Recurring schedule helpers ──────────────────────────────────────────────
 
-export function timeToMinutes(value: string): number | null {
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
-  const [hours, minutes] = value.split(":").map(Number);
-  return hours * 60 + minutes;
-}
-
-function localDateKey(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-export function scheduleDays(schedule: Schedule): number[] {
-  const days = Array.isArray(schedule.days_of_week)
-    ? [...new Set(schedule.days_of_week.filter((day) => Number.isInteger(day) && day >= 0 && day <= 6))]
-    : [];
-  // Legacy schedules had no weekday choice and always repeated daily.
-  return days.length > 0 ? days : [0, 1, 2, 3, 4, 5, 6];
-}
-
 export function scheduleRunsOn(schedule: Schedule, day: Date): boolean {
   const endsOn = typeof schedule.ends_on === "string" ? schedule.ends_on : null;
   return scheduleDays(schedule).includes(day.getDay()) && (endsOn === null || localDateKey(day) <= endsOn);
@@ -597,14 +458,14 @@ export function scheduleRunsOn(schedule: Schedule, day: Date): boolean {
 export function getCurrentSchedule(schedules: Schedule[], now = new Date()): Schedule | null {
   const currentMinutes = now.getHours() * 60 + now.getMinutes();
   return schedules.find((schedule) => {
-    const start = timeToMinutes(schedule.start_time);
-    const end = timeToMinutes(schedule.end_time);
+    const start = parseTime(schedule.start_time);
+    const end = parseTime(schedule.end_time);
     return scheduleRunsOn(schedule, now) && start !== null && end !== null && start < end && currentMinutes >= start && currentMinutes < end;
   }) ?? null;
 }
 
 export function getScheduleBoundary(schedule: Schedule, key: "start_time" | "end_time", day: Date): Date | null {
-  const minutes = timeToMinutes(schedule[key]);
+  const minutes = parseTime(schedule[key]);
   if (minutes === null) return null;
   const boundary = new Date(day);
   boundary.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
@@ -699,15 +560,23 @@ async function finalizeActiveSession(outcome: ArchivedOutcome): Promise<Archived
 function isActiveSessionShape(value: unknown): value is ActiveSessionRecord {
   if (!value || typeof value !== "object") return false;
   const v = value as Record<string, unknown>;
-  return (
+  const hasBase =
     typeof v.id === "string" &&
     v.status === "active" &&
     (v.mode === "blocklist" || v.mode === "lockdown") &&
     typeof v.started_at === "string" &&
     typeof v.planned_duration_sec === "number" &&
     Array.isArray(v.blocklist_snapshot) &&
-    Array.isArray(v.whitelist_snapshot)
-  );
+    Array.isArray(v.whitelist_snapshot);
+  if (!hasBase) return false;
+  if (v.kind === "manual") return true;
+  if (v.kind === "scheduled") {
+    return typeof v.scheduled_schedule_id === "string" && v.scheduled_schedule_id.length > 0;
+  }
+  if (v.kind === "desktop_mirror") {
+    return v.ends_at === null || typeof v.ends_at === "string";
+  }
+  return false;
 }
 
 export async function migrateStrayActiveSession(): Promise<ActiveSessionRecord | null> {
@@ -729,6 +598,10 @@ export async function migrateStrayActiveSession(): Promise<ActiveSessionRecord |
   console.warn("[FocusBlocker] Stray terminal record in active slot; archiving.");
   const archived: ArchivedSessionRecord = {
     id: typeof stray.id === "string" ? stray.id : `stray-${Date.now()}`,
+    kind:
+      stray.kind === "scheduled" || typeof stray.scheduled_schedule_id === "string"
+        ? "scheduled"
+        : "manual",
     preset_id: typeof stray.preset_id === "string" ? stray.preset_id : null,
     mode: stray.mode === "lockdown" ? "lockdown" : "blocklist",
     started_at: typeof stray.started_at === "string" ? stray.started_at : new Date().toISOString(),
@@ -777,6 +650,7 @@ async function activateScheduledSession(
   const end = getScheduleBoundary(schedule, "end_time", now);
   const remaining = end ? Math.max(1, Math.ceil((end.getTime() - now.getTime()) / 1000)) : 1;
   const session: ActiveSessionRecord = {
+    kind: "scheduled",
     id: `scheduled-${schedule.id}-${now.getTime()}`,
     preset_id: null,
     mode: schedule.mode,
@@ -820,7 +694,7 @@ async function expireSessionUnlocked(): Promise<void> {
 
   // A manual session started after this expiry was scheduled must survive.
   // Stale alarms racing a fresh start are no-ops; real expiry still fires.
-  if (session.scheduled_schedule_id) {
+  if (session.kind === "scheduled") {
     const schedules = (await storageGet("schedules")) ?? [];
     const currentSchedule = getCurrentSchedule(schedules);
     if (currentSchedule && currentSchedule.id === session.scheduled_schedule_id) {
@@ -838,7 +712,7 @@ async function expireSessionUnlocked(): Promise<void> {
   // session end: clear it without inventing a history entry. This runs after the
   // elapsed check above because the popup asks the worker to expire on every
   // status read, and an unconditional clear would unblock Chrome mid-session.
-  if (mirrorSession(session)) {
+  if (session.kind === "desktop_mirror") {
     await clearMirror();
     await clearAllRules();
     await chrome.alarms.clear(ALARM_SESSION_EXPIRY);
@@ -847,7 +721,9 @@ async function expireSessionUnlocked(): Promise<void> {
 
   // A scheduled session whose schedule was deleted mid-session is cancelled,
   // not completed (issue #25).
-  const outcome = await scheduledSessionOutcome(session.scheduled_schedule_id ?? null);
+  const outcome = await scheduledSessionOutcome(
+    session.kind === "scheduled" ? session.scheduled_schedule_id : null
+  );
   await finalizeActiveSession(outcome);
 
   await clearAllRules();
@@ -896,9 +772,13 @@ async function applyBlockingStateUnlocked(): Promise<void> {
   // The desktop policy is the enforcement authority: while a mirror holds the
   // slot, a schedule window does not take it back. The window resumes as soon
   // as the desktop session ends and the mirror is cleared.
-  const mirrored = mirrorSession(session);
+  const mirrored = session?.kind === "desktop_mirror";
   if (currentSchedule && !mirrored) {
-    if (!session || session.scheduled_schedule_id !== currentSchedule.id) {
+    if (
+      !session ||
+      session.kind !== "scheduled" ||
+      session.scheduled_schedule_id !== currentSchedule.id
+    ) {
       session = await activateScheduledSession(session, currentSchedule, new Date());
     } else {
       const end = getScheduleBoundary(currentSchedule, "end_time", new Date());
@@ -909,7 +789,7 @@ async function applyBlockingStateUnlocked(): Promise<void> {
       // planned_duration_sec stays frozen at the activation value; the expiry
       // alarm below is recomputed from live time without rewriting storage.
     }
-  } else if (session?.scheduled_schedule_id) {
+  } else if (session?.kind === "scheduled") {
     // The window is over or the schedule was deleted; the label must tell
     // those two apart (issue #25).
     const outcome = await scheduledSessionOutcome(session.scheduled_schedule_id);
@@ -935,9 +815,9 @@ async function applyBlockingStateUnlocked(): Promise<void> {
   // silence window, both of which happen outside this pass; the alarm below is
   // re-armed for one second so the next attempt lands immediately.
   const elapsed = Math.floor((Date.now() - new Date(session.started_at).getTime()) / 1000);
-  const leaseSpent = !session.scheduled_schedule_id && elapsed >= session.planned_duration_sec;
+  const leaseSpent = session.kind !== "scheduled" && elapsed >= session.planned_duration_sec;
   if (leaseSpent) {
-    if (!mirrorSession(session)) {
+    if (session.kind !== "desktop_mirror") {
       await expireSessionUnlocked();
       return;
     }
@@ -976,14 +856,14 @@ async function applyBlockingStateUnlocked(): Promise<void> {
   // Schedule alarm for session expiry. Scheduled sessions track the live
   // schedule boundary; manual sessions count down from started_at.
   let remainingSec: number;
-  if (session.scheduled_schedule_id && currentSchedule?.id === session.scheduled_schedule_id) {
+  if (session.kind === "scheduled" && currentSchedule?.id === session.scheduled_schedule_id) {
     const end = getScheduleBoundary(currentSchedule, "end_time", new Date());
     remainingSec = end ? Math.max(1, Math.ceil((end.getTime() - Date.now()) / 1000)) : 1;
     chrome.alarms.create(ALARM_SESSION_EXPIRY, {
       when: Date.now() + remainingSec * 1000,
     });
   } else {
-    const isMirror = session.id.startsWith(NATIVE_MIRROR_ID_PREFIX);
+    const isMirror = session.kind === "desktop_mirror";
     const remaining = session.planned_duration_sec - elapsed;
     if (isMirror && remaining <= 0) {
       // Lease has expired; do not schedule a fast busy-loop alarm.
@@ -1029,6 +909,7 @@ export async function startSession(
     const settings = await getSettingsUnlocked();
 
     const newSession: ActiveSessionRecord = {
+      kind: "manual",
       id: Math.random().toString(36).substring(2, 11),
       preset_id: preset_id ?? null,
       mode,
@@ -1083,7 +964,7 @@ export async function stopSession(passToken?: string): Promise<null> {
   return withLock(async () => {
     const active = await storageGet("active_session");
     if (active) {
-      if (mirrorSession(active)) {
+      if (active.kind === "desktop_mirror") {
         // Ending the desktop session from Chrome would be a free bypass of the
         // desktop app's stop challenge. Clear the challenge this stop started so
         // the popup does not get stuck re-showing it.
@@ -1117,10 +998,10 @@ export async function stopSession(passToken?: string): Promise<null> {
         await storageSet("stop_pass", { ...stopPass!, used: true });
       }
 
-      if (active.scheduled_schedule_id) {
+      if (active.kind === "scheduled") {
         const schedules = (await storageGet("schedules")) ?? [];
         const schedule = schedules.find((item) => item.id === active.scheduled_schedule_id);
-        const endMinutes = schedule ? timeToMinutes(schedule.end_time) : null;
+        const endMinutes = schedule ? parseTime(schedule.end_time) : null;
         await setIfChanged(
           "schedule_suppressed_until",
           computeScheduleSuppression(endMinutes, active.planned_duration_sec, new Date())
@@ -1157,7 +1038,7 @@ export async function mintChallenge(): Promise<ActiveChallenge> {
     if (!active || active.status !== "active") {
       throw new Error("No active session.");
     }
-    if (mirrorSession(active)) {
+    if (active.kind === "desktop_mirror") {
       throw new Error("This session was started in the Focus Block app. End it there.");
     }
     const challengeSettings = await getEffectiveChallengeSettings(active);
@@ -1286,7 +1167,7 @@ export async function verifyChallenge(proof: ChallengeProof): Promise<StopPassVi
     if (!active || active.status !== "active") {
       throw new Error("No active session.");
     }
-    if (mirrorSession(active)) {
+    if (active.kind === "desktop_mirror") {
       throw new Error("This session was started in the Focus Block app. End it there.");
     }
 
@@ -1374,33 +1255,6 @@ export function validateTemporaryAllowDuration(
   }
 }
 
-export function normalizeDomainInput(input: string): string | null {
-  let str = input.trim().toLowerCase();
-  if (!str) return null;
-
-  if (str.startsWith("*")) {
-    const matchText = str.slice(1).trim();
-    if (!isValidStoredDomain(`*${matchText}`)) return null;
-    return `*${matchText}`;
-  }
-
-  if (str.startsWith("http://")) str = str.slice(7);
-  else if (str.startsWith("https://")) str = str.slice(8);
-
-  const slashIndex = str.indexOf("/");
-  if (slashIndex !== -1) str = str.slice(0, slashIndex);
-  const queryIndex = str.indexOf("?");
-  if (queryIndex !== -1) str = str.slice(0, queryIndex);
-  const hashIndex = str.indexOf("#");
-  if (hashIndex !== -1) str = str.slice(0, hashIndex);
-  const colonIndex = str.indexOf(":");
-  if (colonIndex !== -1) str = str.slice(0, colonIndex);
-  if (str.startsWith("www.")) str = str.slice(4);
-
-  if (!isValidStoredDomain(str)) return null;
-  return str;
-}
-
 function activeSessionUsedAllowCount(session: ActiveSessionRecord): number {
   return session.temp_allow_count ?? session.temporary_allows?.length ?? 0;
 }
@@ -1428,7 +1282,7 @@ export async function prepareTemporaryAllow(): Promise<TemporaryAllowPrepareResu
     if (!active || active.status !== "active") {
       throw new Error("Start a focus session before adding a temporary allow.");
     }
-    if (mirrorSession(active)) {
+    if (active.kind === "desktop_mirror") {
       throw new Error("This session was started in the Focus Block app. Manage temporary allows there.");
     }
 
@@ -1474,7 +1328,7 @@ export async function addTemporaryAllow(params: {
     if (!active || active.status !== "active") {
       throw new Error("Start a focus session before adding a temporary allow.");
     }
-    if (mirrorSession(active)) {
+    if (active.kind === "desktop_mirror") {
       throw new Error("This session was started in the Focus Block app. Manage temporary allows there.");
     }
 
@@ -1505,7 +1359,7 @@ export async function addTemporaryAllow(params: {
       throw new Error(`Wait ${remaining}s more before adding a temporary allow.`);
     }
 
-    const norm = typeof params.domain === "string" ? normalizeDomainInput(params.domain) : null;
+    const norm = typeof params.domain === "string" ? normalizeDomain(params.domain) : null;
     if (!norm) {
       throw new Error("Enter a valid site or wildcard such as *game.");
     }
@@ -1578,67 +1432,6 @@ export async function removeTemporaryAllow(id: string): Promise<null> {
 
 // ── Schedule CRUD (worker-owned) ─────────────────────────────────────────────
 
-const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
-
-function isDateKey(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(year, month - 1, day);
-  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
-}
-
-function normalizeDays(days: number[]): number[] {
-  return [...new Set(days.filter((day) => Number.isInteger(day) && day >= 0 && day <= 6))].sort((a, b) => a - b);
-}
-
-function dateRangesOverlap(firstEndsOn: string | null | undefined, secondEndsOn: string | null): boolean {
-  const today = localDateKey(new Date());
-  const first = firstEndsOn ?? null;
-  return (first === null || first >= today) && (secondEndsOn === null || secondEndsOn >= today);
-}
-
-function validateScheduleInput(
-  startTime: string,
-  endTime: string,
-  daysOfWeek: number[],
-  endsOn: string | null,
-  existingSchedules: Schedule[],
-  excludedId?: string
-): { days: number[]; endsOn: string | null } {
-  const start = timeToMinutes(startTime);
-  const end = timeToMinutes(endTime);
-  if (start === null || end === null) throw new Error("Enter valid start and end times.");
-  if (start >= end) throw new Error("End time must be after start time.");
-
-  const days = normalizeDays(daysOfWeek);
-  if (days.length === 0) throw new Error("Choose at least one day.");
-
-  if (endsOn !== null) {
-    if (!isDateKey(endsOn)) throw new Error("Choose a valid end date.");
-    if (endsOn < localDateKey(new Date())) throw new Error("End date cannot be in the past.");
-  }
-
-  const overlap = existingSchedules.find((schedule) => {
-    if (schedule.id === excludedId) return false;
-    const existingStart = timeToMinutes(schedule.start_time);
-    const existingEnd = timeToMinutes(schedule.end_time);
-    return (
-      existingStart !== null &&
-      existingEnd !== null &&
-      start < existingEnd &&
-      end > existingStart &&
-      scheduleDays(schedule).some((day) => days.includes(day)) &&
-      dateRangesOverlap(schedule.ends_on, endsOn)
-    );
-  });
-
-  if (overlap) {
-    throw new Error(`Schedule overlaps with ${overlap.start_time}–${overlap.end_time} on one or more selected days.`);
-  }
-
-  return { days, endsOn };
-}
-
 export async function createSchedule(params: {
   start_time: string;
   end_time: string;
@@ -1648,7 +1441,7 @@ export async function createSchedule(params: {
 }): Promise<Schedule> {
   return withLock(async () => {
     const schedules = (await storageGet("schedules")) ?? [];
-    const { days, endsOn } = validateScheduleInput(
+    const { days, endsOn } = validateSchedule(
       params.start_time,
       params.end_time,
       params.days_of_week ?? ALL_DAYS,
@@ -1693,11 +1486,16 @@ export async function updateSchedule(params: {
     }
 
     const active = await storageGet("active_session");
-    if (active && active.status === "active" && active.scheduled_schedule_id === params.id) {
+    if (
+      active &&
+      active.status === "active" &&
+      active.kind === "scheduled" &&
+      active.scheduled_schedule_id === params.id
+    ) {
       throw new Error("Cannot edit this schedule while its session is active. Stop the session first.");
     }
 
-    const { days, endsOn } = validateScheduleInput(
+    const { days, endsOn } = validateSchedule(
       params.start_time,
       params.end_time,
       params.days_of_week,
@@ -1733,7 +1531,12 @@ export async function updateSchedule(params: {
 export async function deleteSchedule(id: string): Promise<null> {
   return withLock(async () => {
     const active = await storageGet("active_session");
-    if (active && active.status === "active" && active.scheduled_schedule_id === id) {
+    if (
+      active &&
+      active.status === "active" &&
+      active.kind === "scheduled" &&
+      active.scheduled_schedule_id === id
+    ) {
       throw new Error("Cannot delete this schedule while its session is active. Stop the session first.");
     }
 
@@ -2213,13 +2016,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 const NATIVE_HOST_NAME = "com.focusblock.bridge";
 
 /**
- * Sessions the desktop service started are mirrored into the popup slot so the
- * same DNR rules apply in Chrome. The id prefix is how every writer tells a
- * mirrored session apart from one the user started in the popup.
- */
-export const NATIVE_MIRROR_ID_PREFIX = "service-sync-";
-
-/**
  * A mirrored session is refreshed every minute. If the refresh stops arriving
  * (desktop app quit, service uninstalled) the mirror expires on its own instead
  * of blocking Chrome forever. The same grace covers desktop sessions that have
@@ -2238,12 +2034,12 @@ interface NativePolicy {
 
 function mirrorSession(
   session: ActiveSessionRecord | null | undefined
-): ActiveSessionRecord | null {
+): DesktopMirrorActiveSessionRecord | null {
   // A stray or corrupt record (an old schema, a half-written value) must read as
   // "not a mirror" instead of throwing: every reconcile pass calls this, so a
   // throw here would take down the whole pass and leave Chrome unblocked.
-  if (!session || typeof session.id !== "string") return null;
-  return session.id.startsWith(NATIVE_MIRROR_ID_PREFIX) ? session : null;
+  if (!session || typeof session !== "object") return null;
+  return session.kind === "desktop_mirror" ? session : null;
 }
 
 /**
@@ -2352,10 +2148,11 @@ export function mirrorPlannedDuration(policy: NativePolicy, startedAtMs: number)
   return elapsed + NATIVE_MIRROR_REFRESH_GRACE_SEC;
 }
 
-function mirrorFromPolicy(policy: NativePolicy): ActiveSessionRecord {
+function mirrorFromPolicy(policy: NativePolicy): DesktopMirrorActiveSessionRecord {
   const startedAt = new Date();
   return {
-    id: NATIVE_MIRROR_ID_PREFIX + startedAt.getTime(),
+    kind: "desktop_mirror",
+    id: `desktop-mirror-${startedAt.getTime()}`,
     preset_id: null,
     mode: policy.mode === "lockdown" ? "lockdown" : "blocklist",
     started_at: startedAt.toISOString(),
@@ -2457,8 +2254,9 @@ export async function syncNativePolicy(policy: NativePolicy): Promise<void> {
         sameDomains(mirror.blocklist_snapshot, blocklist) &&
         sameDomains(mirror.whitelist_snapshot, whitelist);
       if (unchanged) return;
-      const refreshed: ActiveSessionRecord = {
+      const refreshed: DesktopMirrorActiveSessionRecord = {
         ...mirror,
+        kind: "desktop_mirror",
         mode: policy.mode === "lockdown" ? "lockdown" : "blocklist",
         planned_duration_sec: planned,
         blocklist_snapshot: blocklist,

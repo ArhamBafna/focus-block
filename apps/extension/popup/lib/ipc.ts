@@ -10,24 +10,30 @@
  */
 
 import {
+  ALL_DAYS,
+  normalizeDomain,
+  type SessionMode,
+} from "@shared";
+import {
   storageGet,
-  isMirrorSession,
-  ScheduleRecord,
-  SessionRecord,
-  TemporaryAllowRecord,
-  SettingsRecord,
+  type ActiveSessionRecord,
+  type ScheduleRecord,
+  type SessionRecord,
+  type TemporaryAllowRecord,
+  type SettingsRecord,
 } from "./storage";
 
-export { isMirrorSession, NATIVE_MIRROR_ID_PREFIX } from "./storage";
+export { isMirrorSession } from "./storage";
+export { isValidStoredDomain, normalizeDomain, type SessionMode } from "@shared";
+export { shouldTriggerStopChallenge } from "../../shared/storage-types";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 //
-// Stored-entity shapes are owned by ./storage and re-exported here under the
-// names components already import. No second hand-written declaration.
+// Stored-entity shapes are owned by ../../shared/storage-types (re-exported by
+// ./storage) and exposed here under the names components already import.
 
 export const APP_VERSION = "0.2.0";
 
-export type SessionMode = "blocklist" | "lockdown";
 export type SessionStatus = "active" | "completed" | "stopped";
 
 export type Session = SessionRecord;
@@ -36,7 +42,7 @@ export type AppSettings = SettingsRecord;
 export interface Schedule extends ScheduleRecord {}
 
 export interface ActiveSessionView {
-  session: Session;
+  session: ActiveSessionRecord;
   elapsed_sec: number;
   remaining_sec: number | null;
 }
@@ -90,78 +96,6 @@ export interface ServiceStatus {
   health: ServiceHealth;
   active_session: ActiveSessionView | null;
   active_challenge: ActiveChallengeView | null;
-}
-
-export function shouldTriggerStopChallenge(
-  mode: SessionMode,
-  settings: Pick<AppSettings, "stop_challenge" | "stop_challenge_lockdown" | "stop_challenge_focus"> | null
-): boolean {
-  if (!settings || settings.stop_challenge === "none") return false;
-  return (
-    (mode === "lockdown" && Boolean(settings.stop_challenge_lockdown)) ||
-    (mode === "blocklist" && Boolean(settings.stop_challenge_focus))
-  );
-}
-
-const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
-
-// ── Domain normalization (extension-hardened variant of the desktop copy) ───
-//
-// The extension turns every accepted entry into a DNR regexFilter/urlFilter.
-// Regex metacharacters that reach a regexFilter make updateDynamicRules throw,
-// which silently stops all blocking updates, so anything outside the safe
-// charset is rejected here before it is ever stored.
-
-/** Characters allowed inside a stored domain or wildcard match text. */
-const SAFE_DOMAIN_CHARS = /^[a-z0-9.-]+$/;
-
-export function isValidStoredDomain(domain: unknown): boolean {
-  if (typeof domain !== "string") return false;
-  const str = domain.toLowerCase();
-
-  if (str.startsWith("*")) {
-    const matchText = str.slice(1);
-    return matchText.length >= 4 && SAFE_DOMAIN_CHARS.test(matchText);
-  }
-
-  return str.includes(".") && SAFE_DOMAIN_CHARS.test(str);
-}
-
-export function normalizeDomain(input: string): string | null {
-  let str = input.trim().toLowerCase();
-  if (!str) return null;
-
-  if (str.startsWith("*")) {
-    const matchText = str.slice(1).trim();
-    if (!isValidStoredDomain(`*${matchText}`)) {
-      return null;
-    }
-    return `*${matchText}`;
-  }
-
-  if (str.startsWith("http://")) {
-    str = str.slice(7);
-  } else if (str.startsWith("https://")) {
-    str = str.slice(8);
-  }
-
-  const slashIndex = str.indexOf("/");
-  if (slashIndex !== -1) str = str.slice(0, slashIndex);
-
-  const queryIndex = str.indexOf("?");
-  if (queryIndex !== -1) str = str.slice(0, queryIndex);
-
-  const hashIndex = str.indexOf("#");
-  if (hashIndex !== -1) str = str.slice(0, hashIndex);
-
-  const colonIndex = str.indexOf(":");
-  if (colonIndex !== -1) str = str.slice(0, colonIndex);
-
-  if (str.startsWith("www.")) str = str.slice(4);
-
-  if (!isValidStoredDomain(str)) return null;
-
-  return str;
 }
 
 // ── Background channel ───────────────────────────────────────────────────────
@@ -255,9 +189,9 @@ function unwrap<T>(envelope: BridgeEnvelope<T>): Promise<T> {
  * duration is only a keep-alive lease, so its deadline comes from `ends_at`
  * (null meaning "no planned end") instead of `planned_duration_sec`.
  */
-function describeActiveSession(session: SessionRecord): ActiveSessionView {
+function describeActiveSession(session: ActiveSessionRecord): ActiveSessionView {
   const elapsed_sec = Math.floor((Date.now() - new Date(session.started_at).getTime()) / 1000);
-  if (isMirrorSession(session)) {
+  if (session.kind === "desktop_mirror") {
     const endsAt = session.ends_at ? Date.parse(session.ends_at) : Number.NaN;
     return {
       session,

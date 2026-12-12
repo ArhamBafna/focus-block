@@ -51,5 +51,8 @@ describe("normalizeDomain", () => {
     expect(normalizeDomain("*abc")).toBeNull();
     expect(normalizeDomain("*bad space")).toBeNull();
     expect(normalizeDomain("*game*")).toBeNull();
+    expect(normalizeDomain("bad(.com")).toBeNull();
+    expect(normalizeDomain("a+plus.com")).toBeNull();
+    expect(normalizeDomain("*foo(bar")).toBeNull();
   });
 });

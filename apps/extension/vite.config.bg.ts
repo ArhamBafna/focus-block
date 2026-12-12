@@ -1,4 +1,8 @@
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
+
+const appRoot = fileURLToPath(new URL(".", import.meta.url));
 
 // Service worker build — outputs to dist/background/service-worker.js
 //
@@ -21,6 +25,11 @@ function stripConsoleLog(): Plugin {
 }
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      "@shared": resolve(appRoot, "../../packages/shared/src/index.ts"),
+    },
+  },
   build: {
     outDir: "dist/background",
     emptyOutDir: true,

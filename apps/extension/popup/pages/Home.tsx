@@ -216,7 +216,7 @@ export default function Home() {
   // Live countdown computed from the session start time; no service-worker round trip.
   let remainingSec: number | null = null;
   if (active) {
-    if (mirrored) {
+    if (active.session.kind === "desktop_mirror") {
       // The mirror's own duration is only a keep-alive; the desktop session's
       // real end is `ends_at`, and null there means it has no planned end.
       const endsAt = active.session.ends_at ? Date.parse(active.session.ends_at) : Number.NaN;

@@ -437,7 +437,8 @@ describe("mid-session settings & schedule lock (ADR 0002 clauses 3 & 5)", () => 
   it("refuses editing or deleting the schedule driving an active session", async () => {
     const sched: Schedule = await ipc.createSchedule("09:00", "12:00", "lockdown", [0, 1, 2, 3, 4, 5, 6]);
     const active = rawGet<ActiveSessionRecord>("active_session");
-    expect(active?.scheduled_schedule_id).toBe(sched.id);
+    expect(active?.kind).toBe("scheduled");
+    expect(active?.kind === "scheduled" ? active.scheduled_schedule_id : null).toBe(sched.id);
 
     await expect(
       ipc.updateSchedule(sched.id, "09:00", "10:05", "blocklist", [0, 1, 2, 3, 4, 5, 6], null)

@@ -14,6 +14,8 @@ import { installChromeMock, type ChromeMockHandles } from "./chrome-mock";
 import type {
   ActiveSessionRecord,
   ArchivedSessionRecord,
+  DesktopMirrorActiveSessionRecord,
+  ManualActiveSessionRecord,
   Schedule,
 } from "../service-worker";
 
@@ -40,8 +42,11 @@ function rawSet(key: string, value: unknown): void {
   mock.data.set(key, value);
 }
 
-function makeActiveSession(overrides: Partial<ActiveSessionRecord> = {}): ActiveSessionRecord {
+function makeActiveSession(
+  overrides: Partial<ManualActiveSessionRecord> = {}
+): ManualActiveSessionRecord {
   return {
+    kind: "manual",
     id: "session-1",
     preset_id: null,
     mode: "blocklist",
@@ -102,10 +107,10 @@ describe("desktop policy mirror", () => {
 
     const mirrored = rawGet<ActiveSessionRecord>("active_session");
     expect(mirrored).toBeDefined();
-    expect(mirrored?.id.startsWith(sw.NATIVE_MIRROR_ID_PREFIX)).toBe(true);
+    expect(mirrored?.kind).toBe("desktop_mirror");
     expect(mirrored?.blocklist_snapshot).toEqual(["news.com"]);
     // The real end time travels with the mirror so the popup can show it.
-    expect(mirrored?.ends_at).toBe(policy.expires_at);
+    expect(mirrored?.kind === "desktop_mirror" ? mirrored.ends_at : undefined).toBe(policy.expires_at);
     expect(rulesMention("news.com")).toBe(true);
 
     // A stop challenge the popup opened for the mirror dies with the mirror.
@@ -134,7 +139,9 @@ describe("desktop policy mirror", () => {
     await sw.syncNativePolicy(indefinite);
 
     // "No end" is carried as a null end time, not as a fake deadline.
-    expect(rawGet<ActiveSessionRecord>("active_session")?.ends_at).toBeNull();
+    const initial = rawGet<DesktopMirrorActiveSessionRecord>("active_session");
+    expect(initial?.kind).toBe("desktop_mirror");
+    expect(initial?.ends_at).toBeNull();
 
     // Pretend the mirror has been alive for longer than its grace window.
     const mirrored = rawGet<ActiveSessionRecord>("active_session")!;
@@ -174,7 +181,7 @@ describe("desktop policy mirror", () => {
     await sw.syncNativePolicy(activeDesktopPolicy());
 
     const active = rawGet<ActiveSessionRecord>("active_session");
-    expect(active?.id.startsWith(sw.NATIVE_MIRROR_ID_PREFIX)).toBe(true);
+    expect(active?.kind).toBe("desktop_mirror");
 
     const history = rawGet<ArchivedSessionRecord[]>("history") ?? [];
     expect(history).toHaveLength(1);
@@ -227,7 +234,7 @@ describe("desktop policy mirror", () => {
     await sw.syncNativePolicy(activeDesktopPolicy());
 
     const active = rawGet<ActiveSessionRecord>("active_session");
-    expect(active?.id.startsWith(sw.NATIVE_MIRROR_ID_PREFIX)).toBe(true);
+    expect(active?.kind).toBe("desktop_mirror");
     expect(rulesMention("news.com")).toBe(true);
 
     // The worker's own reconcile must not hand the slot back to the window.
@@ -241,16 +248,15 @@ describe("desktop policy mirror", () => {
     freezeMidday();
     rawSet("schedules", [scheduleCoveringNow()]);
     await sw.syncNativePolicy(activeDesktopPolicy());
-    expect(rawGet<ActiveSessionRecord>("active_session")?.id).toContain(
-      sw.NATIVE_MIRROR_ID_PREFIX
-    );
+    expect(rawGet<ActiveSessionRecord>("active_session")?.kind).toBe("desktop_mirror");
 
     await sw.syncNativePolicy({ active: false });
 
     // The mirror is a view, not a session: nothing is archived, and the window
     // that was live the whole time simply resumes.
     const resumed = rawGet<ActiveSessionRecord>("active_session");
-    expect(resumed?.scheduled_schedule_id).toBe("sched-1");
+    expect(resumed?.kind).toBe("scheduled");
+    expect(resumed?.kind === "scheduled" ? resumed.scheduled_schedule_id : null).toBe("sched-1");
     expect(rawGet<ArchivedSessionRecord[]>("history") ?? []).toHaveLength(0);
   });
 
@@ -260,13 +266,14 @@ describe("desktop policy mirror", () => {
     await sw.applyBlockingState();
 
     const scheduled = rawGet<ActiveSessionRecord>("active_session");
-    expect(scheduled?.scheduled_schedule_id).toBe("sched-1");
+    expect(scheduled?.kind).toBe("scheduled");
+    expect(scheduled?.kind === "scheduled" ? scheduled.scheduled_schedule_id : null).toBe("sched-1");
     rawSet("active_challenge", { type: "math", status: "pending" });
 
     await sw.syncNativePolicy(activeDesktopPolicy());
 
     const active = rawGet<ActiveSessionRecord>("active_session");
-    expect(active?.id.startsWith(sw.NATIVE_MIRROR_ID_PREFIX)).toBe(true);
+    expect(active?.kind).toBe("desktop_mirror");
     // The schedule's own session really did end, so history says so.
     const history = rawGet<ArchivedSessionRecord[]>("history") ?? [];
     expect(history).toHaveLength(1);
@@ -322,7 +329,7 @@ describe("desktop policy mirror", () => {
     await Promise.all([first, second]);
 
     const active = rawGet<ActiveSessionRecord>("active_session");
-    expect(active?.id.startsWith(sw.NATIVE_MIRROR_ID_PREFIX)).toBe(true);
+    expect(active?.kind).toBe("desktop_mirror");
     expect(active?.blocklist_snapshot).toEqual(["news.com", "games.com"]);
     expect(rulesMention("games.com")).toBe(true);
     expect(rawGet<ArchivedSessionRecord[]>("history") ?? []).toHaveLength(0);
@@ -334,7 +341,7 @@ describe("desktop policy mirror", () => {
     await Promise.all([sw.expireSession(), sw.syncNativePolicy(activeDesktopPolicy())]);
 
     const active = rawGet<ActiveSessionRecord>("active_session");
-    expect(active?.id.startsWith(sw.NATIVE_MIRROR_ID_PREFIX)).toBe(true);
+    expect(active?.kind).toBe("desktop_mirror");
     expect(rulesMention("news.com")).toBe(true);
     expect(rawGet<ArchivedSessionRecord[]>("history") ?? []).toHaveLength(0);
   });
@@ -545,14 +552,12 @@ describe("desktop policy mirror", () => {
     expect(rulesMention("news.com")).toBe(true);
   });
 
-  it("shares one mirror id prefix with the popup", async () => {
+  it("identifies mirror sessions by discriminated kind in both worker and popup", async () => {
     const popupStorage = await import("../../popup/lib/storage");
 
-    // A silent rename on either side would make the popup offer a Stop button
-    // for a session the worker refuses to stop.
-    expect(popupStorage.NATIVE_MIRROR_ID_PREFIX).toBe(sw.NATIVE_MIRROR_ID_PREFIX);
-    expect(popupStorage.isMirrorSession({ id: sw.NATIVE_MIRROR_ID_PREFIX + "1" })).toBe(true);
-    expect(popupStorage.isMirrorSession({ id: "session-1" })).toBe(false);
+    expect(popupStorage.isMirrorSession({ kind: "desktop_mirror" })).toBe(true);
+    expect(popupStorage.isMirrorSession({ kind: "manual" })).toBe(false);
+    expect(popupStorage.isMirrorSession({ kind: "scheduled" })).toBe(false);
     expect(popupStorage.isMirrorSession(null)).toBe(false);
   });
 

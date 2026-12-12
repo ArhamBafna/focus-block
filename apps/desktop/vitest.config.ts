@@ -16,6 +16,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@extension-ipc": resolve(appRoot, "..", "extension", "popup", "lib", "ipc.ts"),
+      "@shared": resolve(appRoot, "..", "..", "packages", "shared", "src", "index.ts"),
     },
   },
 });

@@ -17,7 +17,8 @@
     /* Cross-app test imports */
     "baseUrl": ".",
     "paths": {
-      "@extension-ipc": ["../../apps/extension/popup/lib/ipc.ts"]
+      "@extension-ipc": ["../../apps/extension/popup/lib/ipc.ts"],
+      "@shared": ["../../packages/shared/src/index.ts"]
     },
 
     /* Linting */

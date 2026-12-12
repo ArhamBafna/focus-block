@@ -242,8 +242,11 @@ describe("two-way site list sync", () => {
 
   it("rejects whitelist removal immediately when a focus session is active", async () => {
     rawSet("active_session", {
+      kind: "manual",
       id: "active-1",
+      preset_id: null,
       status: "active",
+      ended_at: null,
       mode: "blocklist",
       started_at: new Date().toISOString(),
       planned_duration_sec: 1800,

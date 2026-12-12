@@ -1,8 +1,8 @@
 import { FormEvent, useEffect, useState } from "react";
 import { CalendarDots, Clock, PencilSimple, Plus, Trash, X } from "@phosphor-icons/react";
+import { ALL_DAYS, localDateKey } from "@shared";
 import { ipc, Schedule as ScheduleType, SessionMode } from "../lib/ipc";
 
-const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 const WEEKDAYS = [1, 2, 3, 4, 5];
 const WEEKENDS = [0, 6];
 const DAY_OPTIONS = [
@@ -28,13 +28,6 @@ function displayTime(value: string) {
   const date = new Date();
   date.setHours(hours, minutes, 0, 0);
   return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-}
-
-function localDateKey(date = new Date()) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
 }
 
 function sameDays(first: number[], second: number[]) {

@@ -5,7 +5,13 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import { installChromeMock, type ChromeMockHandles } from "../../../background/__tests__/chrome-mock";
-import { storageGet, storageSet, type ArchivedSessionRecord } from "../storage";
+import {
+  isMirrorSession,
+  storageGet,
+  storageSet,
+  type ActiveSessionRecord,
+  type ArchivedSessionRecord,
+} from "../storage";
 
 let mock: ChromeMockHandles;
 
@@ -15,6 +21,7 @@ beforeEach(() => {
 
 function archivedRecord(status: "completed" | "stopped"): ArchivedSessionRecord {
   return {
+    kind: "manual",
     id: "session-9",
     preset_id: null,
     mode: "blocklist",
@@ -48,6 +55,50 @@ describe("storageGet active_session", () => {
   });
 
   it("falls back to null when nothing occupies the slot", async () => {
+    await expect(storageGet("active_session")).resolves.toBeNull();
+  });
+
+  it("reads each discriminated ActiveSessionRecord kind and rejects missing or invalid kinds", async () => {
+    const base = {
+      id: "s1",
+      preset_id: null,
+      mode: "blocklist" as const,
+      started_at: "2026-08-22T09:00:00.000Z",
+      planned_duration_sec: 600,
+      status: "active" as const,
+      ended_at: null,
+      blocklist_snapshot: [],
+      whitelist_snapshot: [],
+    };
+
+    const manual: ActiveSessionRecord = { ...base, kind: "manual" };
+    mock.data.set("active_session", manual);
+    await expect(storageGet("active_session")).resolves.toEqual(manual);
+    expect(isMirrorSession(manual)).toBe(false);
+
+    const scheduled: ActiveSessionRecord = {
+      ...base,
+      kind: "scheduled",
+      scheduled_schedule_id: "sched-1",
+    };
+    mock.data.set("active_session", scheduled);
+    await expect(storageGet("active_session")).resolves.toEqual(scheduled);
+    expect(isMirrorSession(scheduled)).toBe(false);
+
+    const mirror: ActiveSessionRecord = {
+      ...base,
+      kind: "desktop_mirror",
+      ends_at: "2026-08-22T09:30:00.000Z",
+    };
+    mock.data.set("active_session", mirror);
+    await expect(storageGet("active_session")).resolves.toEqual(mirror);
+    expect(isMirrorSession(mirror)).toBe(true);
+
+    // Scheduled without a schedule id or legacy record without kind is rejected.
+    mock.data.set("active_session", { ...base, kind: "scheduled" });
+    await expect(storageGet("active_session")).resolves.toBeNull();
+
+    mock.data.set("active_session", base);
     await expect(storageGet("active_session")).resolves.toBeNull();
   });
 });

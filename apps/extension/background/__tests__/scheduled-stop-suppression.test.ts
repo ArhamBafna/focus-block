@@ -7,7 +7,12 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { installChromeMock, type ChromeMockHandles } from "./chrome-mock";
-import type { ActiveSessionRecord, ArchivedSessionRecord, Schedule } from "../service-worker";
+import type {
+  ActiveSessionRecord,
+  ArchivedSessionRecord,
+  Schedule,
+  ScheduledActiveSessionRecord,
+} from "../service-worker";
 
 let mock: ChromeMockHandles;
 let sw: typeof import("../service-worker");
@@ -38,8 +43,12 @@ function makeSchedule(overrides: Partial<Schedule> = {}): Schedule {
   };
 }
 
-function seedScheduledSession(scheduleId: string, overrides: Partial<ActiveSessionRecord> = {}): void {
+function seedScheduledSession(
+  scheduleId: string,
+  overrides: Partial<ScheduledActiveSessionRecord> = {}
+): void {
   rawSet("active_session", {
+    kind: "scheduled",
     id: "session-1",
     preset_id: null,
     mode: "blocklist",
@@ -130,7 +139,8 @@ describe("suppression gate in applyBlockingState", () => {
 
     const active = rawGet<ActiveSessionRecord>("active_session");
     expect(active).not.toBeNull();
-    expect(active?.scheduled_schedule_id).toBe("sched-1");
+    expect(active?.kind).toBe("scheduled");
+    expect(active?.kind === "scheduled" ? active.scheduled_schedule_id : null).toBe("sched-1");
     expect(active?.planned_duration_sec).toBe(2 * 60 * 60);
     expect(rawGet("schedule_suppressed_until")).toBeNull();
     expect(mock.dnrRules.length).toBeGreaterThan(0);
@@ -173,7 +183,8 @@ describe("schedule window supersedes a running manual session", () => {
 
     const active = rawGet<ActiveSessionRecord>("active_session");
     expect(active?.id).not.toBe(manualId);
-    expect(active?.scheduled_schedule_id).toBe("sched-1");
+    expect(active?.kind).toBe("scheduled");
+    expect(active?.kind === "scheduled" ? active.scheduled_schedule_id : null).toBe("sched-1");
     expect(active?.mode).toBe("blocklist");
     expect(active?.started_at).toBe(new Date(2026, 7, 24, 10, 0).toISOString());
     expect(active?.planned_duration_sec).toBe(2 * 60 * 60);

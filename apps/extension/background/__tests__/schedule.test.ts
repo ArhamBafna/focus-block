@@ -5,8 +5,9 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseTime } from "@shared";
 import { installChromeMock, type ChromeMockHandles } from "./chrome-mock";
-import type { ActiveSessionRecord, ArchivedSessionRecord } from "../service-worker";
+import type { ArchivedSessionRecord, ScheduledActiveSessionRecord } from "../service-worker";
 
 let mock: ChromeMockHandles;
 let sw: typeof import("../service-worker");
@@ -37,8 +38,12 @@ function makeSchedule(overrides: Partial<import("../service-worker").Schedule> =
   };
 }
 
-function seedScheduledSession(scheduleId: string, overrides: Partial<ActiveSessionRecord> = {}): void {
+function seedScheduledSession(
+  scheduleId: string,
+  overrides: Partial<ScheduledActiveSessionRecord> = {}
+): void {
   rawSet("active_session", {
+    kind: "scheduled",
     id: "session-1",
     preset_id: null,
     mode: "blocklist",
@@ -54,13 +59,13 @@ function seedScheduledSession(scheduleId: string, overrides: Partial<ActiveSessi
 }
 
 describe("time boundary helpers", () => {
-  it("timeToMinutes accepts HH:MM and rejects anything else", () => {
-    expect(sw.timeToMinutes("00:00")).toBe(0);
-    expect(sw.timeToMinutes("23:59")).toBe(23 * 60 + 59);
-    expect(sw.timeToMinutes("9:00")).toBeNull();
-    expect(sw.timeToMinutes("24:00")).toBeNull();
-    expect(sw.timeToMinutes("12:60")).toBeNull();
-    expect(sw.timeToMinutes("")).toBeNull();
+  it("parseTime accepts HH:MM and rejects anything else", () => {
+    expect(parseTime("00:00")).toBe(0);
+    expect(parseTime("23:59")).toBe(23 * 60 + 59);
+    expect(parseTime("9:00")).toBeNull();
+    expect(parseTime("24:00")).toBeNull();
+    expect(parseTime("12:60")).toBeNull();
+    expect(parseTime("")).toBeNull();
   });
 
   it("scheduleRunsOn respects the weekday filter", () => {

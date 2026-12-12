@@ -1,6 +1,23 @@
 import { invoke } from "@tauri-apps/api/core";
+import {
+  ALL_DAYS,
+  isValidStoredDomain,
+  localDateKey,
+  normalizeDomain,
+  type Schedule,
+  type SessionMode,
+  validateSchedule,
+} from "@shared";
 
-export type SessionMode = "blocklist" | "lockdown";
+export {
+  ALL_DAYS,
+  isValidStoredDomain,
+  localDateKey,
+  normalizeDomain,
+  validateSchedule,
+  type Schedule,
+  type SessionMode,
+};
 export type SessionStatus = "active" | "completed" | "stopped";
 
 export interface Session {
@@ -145,15 +162,6 @@ export interface TemporaryAllowList {
   temporary_allows: TemporaryAllowRecord[];
 }
 
-export interface Schedule {
-  id: string;
-  start_time: string;
-  end_time: string;
-  mode: SessionMode;
-  days_of_week: number[];
-  ends_on: string | null;
-}
-
 export interface ScheduleList {
   schedules: Schedule[];
 }
@@ -169,130 +177,6 @@ const isTauri = typeof window !== "undefined" && (
   (window as any).__TAURI_INTERNALS__ !== undefined || 
   (window as any).__TAURI_IPC__ !== undefined
 );
-
-export const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
-
-function parseTime(value: string): number | null {
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
-  const [hours, minutes] = value.split(":").map(Number);
-  return hours * 60 + minutes;
-}
-
-function isDateKey(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(year, month - 1, day);
-  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
-}
-
-export function localDateKey(date = new Date()): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function normalizeDays(days: number[]): number[] {
-  return [...new Set(days.filter((day) => Number.isInteger(day) && day >= 0 && day <= 6))].sort((a, b) => a - b);
-}
-
-function dateRangesOverlap(firstEndsOn: string | null, secondEndsOn: string | null): boolean {
-  const today = localDateKey();
-  return (firstEndsOn === null || firstEndsOn >= today) && (secondEndsOn === null || secondEndsOn >= today);
-}
-
-export function validateSchedule(
-  startTime: string,
-  endTime: string,
-  daysOfWeek: number[],
-  endsOn: string | null,
-  existingSchedules: Schedule[],
-  excludedId?: string
-): { days: number[]; endsOn: string | null } {
-  const start = parseTime(startTime);
-  const end = parseTime(endTime);
-  if (start === null || end === null) throw new Error("Enter valid start and end times.");
-  if (start >= end) throw new Error("End time must be after start time.");
-
-  const days = normalizeDays(daysOfWeek);
-  if (days.length === 0) throw new Error("Choose at least one day.");
-
-  if (endsOn !== null) {
-    if (!isDateKey(endsOn)) throw new Error("Choose a valid end date.");
-    if (endsOn < localDateKey()) throw new Error("End date cannot be in the past.");
-  }
-
-  const overlap = existingSchedules.find((schedule) => {
-    if (schedule.id === excludedId) return false;
-    const existingStart = parseTime(schedule.start_time);
-    const existingEnd = parseTime(schedule.end_time);
-    return (
-      existingStart !== null &&
-      existingEnd !== null &&
-      start < existingEnd &&
-      end > existingStart &&
-      schedule.days_of_week.some((day) => days.includes(day)) &&
-      dateRangesOverlap(schedule.ends_on, endsOn)
-    );
-  });
-
-  if (overlap) {
-    throw new Error(`Schedule overlaps with ${overlap.start_time}–${overlap.end_time} on one or more selected days.`);
-  }
-
-  return { days, endsOn };
-}
-
-const SAFE_WILDCARD_CHARS = /^[a-z0-9.-]+$/;
-
-export function normalizeDomain(input: string): string | null {
-  let str = input.trim().toLowerCase();
-  if (!str) return null;
-
-  if (str.startsWith("*")) {
-    const matchText = str.slice(1).trim();
-    if (matchText.length < 4 || !SAFE_WILDCARD_CHARS.test(matchText)) {
-      return null;
-    }
-    return `*${matchText}`;
-  }
-
-  if (str.startsWith("http://")) {
-    str = str.slice(7);
-  } else if (str.startsWith("https://")) {
-    str = str.slice(8);
-  }
-
-  const slashIndex = str.indexOf("/");
-  if (slashIndex !== -1) {
-    str = str.slice(0, slashIndex);
-  }
-
-  const queryIndex = str.indexOf("?");
-  if (queryIndex !== -1) {
-    str = str.slice(0, queryIndex);
-  }
-
-  const hashIndex = str.indexOf("#");
-  if (hashIndex !== -1) {
-    str = str.slice(0, hashIndex);
-  }
-
-  const colonIndex = str.indexOf(":");
-  if (colonIndex !== -1) {
-    str = str.slice(0, colonIndex);
-  }
-
-  if (str.startsWith("www.")) {
-    str = str.slice(4);
-  }
-
-  if (!str || str.includes(" ") || !str.includes(".")) {
-    return null;
-  }
-
-  return str;
-}
 
 function handleMockRequest<T>(cmd: string, data?: any): T {
   const getStorage = <V>(key: string, defaultValue: V): V => {
