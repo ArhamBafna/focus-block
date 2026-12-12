@@ -16,6 +16,8 @@ export interface Session {
   /** App targets frozen at session start; sent by the service, absent in old rows. */
   app_block_targets_snapshot?: AppBlockTarget[];
   scheduled_schedule_id?: string | null;
+  temporary_allows?: TemporaryAllowRecord[];
+  temp_allow_count?: number;
 }
 
 export interface Preset {
@@ -74,6 +76,47 @@ export interface ServiceStatus {
 
 export interface AppSettings {
   os_allowlist_enabled: boolean;
+  stop_challenge_lockdown: boolean;
+  stop_challenge_focus: boolean;
+}
+
+export interface ChallengePass {
+  token: string;
+  session_id: string;
+}
+
+export interface ChallengePassView {
+  token: string;
+  session_id: string;
+  expires_at: string | null;
+}
+
+export interface SessionStarted {
+  challenge_pass: ChallengePassView | null;
+}
+
+export type TemporaryAllowUnit = "seconds" | "minutes" | "hours";
+
+export interface TemporaryAllowPrepareResult {
+  attempt_id: string;
+  wait_sec: number;
+  ready_at: string;
+  used_count: number;
+  max_count: number;
+  remaining_count: number;
+}
+
+export interface TemporaryAllowRecord {
+  id: string;
+  domain: string;
+  reason: string;
+  created_at: string;
+  duration_sec: number;
+  expires_at: string;
+}
+
+export interface TemporaryAllowList {
+  temporary_allows: TemporaryAllowRecord[];
 }
 
 export interface Schedule {
@@ -382,7 +425,7 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
         whitelist_snapshot: whitelist,
       };
       setStorage("active_session", newSession);
-      return null as unknown as T;
+      return { challenge_pass: null } as unknown as T;
     }
 
     case "StopSession": {
@@ -411,13 +454,23 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
     case "GetSettings":
       return getStorage<AppSettings>("settings", {
         os_allowlist_enabled: false,
+        stop_challenge_lockdown: true,
+        stop_challenge_focus: false,
       }) as unknown as T;
 
     case "UpdateSettings": {
       const settings = getStorage<AppSettings>("settings", {
         os_allowlist_enabled: false,
+        stop_challenge_lockdown: true,
+        stop_challenge_focus: false,
       });
       settings.os_allowlist_enabled = data.os_allowlist_enabled;
+      if (typeof data.stop_challenge_lockdown === "boolean") {
+        settings.stop_challenge_lockdown = data.stop_challenge_lockdown;
+      }
+      if (typeof data.stop_challenge_focus === "boolean") {
+        settings.stop_challenge_focus = data.stop_challenge_focus;
+      }
       setStorage("settings", settings);
       return null as unknown as T;
     }
@@ -587,14 +640,44 @@ export const ipc = {
   deletePreset: (id: string) => request<null>("DeletePreset", { id }).then(unwrap),
 
   startSession: (mode: SessionMode, duration_minutes: number, preset_id?: string) =>
-    request<null>("StartSession", { mode, duration_minutes, preset_id }).then(unwrap),
-  stopSession: () => request<null>("StopSession").then(unwrap),
+    request<SessionStarted>("StartSession", { mode, duration_minutes, preset_id }).then(unwrap),
+  stopSession: (pass?: ChallengePass | null) =>
+    request<null>("StopSession", pass ? { pass } : {}).then(unwrap),
+  prepareTemporaryAllow: () =>
+    request<TemporaryAllowPrepareResult>("PrepareTemporaryAllow").then(unwrap),
+  addTemporaryAllow: (
+    domain: string,
+    duration_value: number,
+    duration_unit: TemporaryAllowUnit,
+    reason: string,
+    attempt_id: string
+  ) =>
+    request<TemporaryAllowRecord>("AddTemporaryAllow", {
+      domain,
+      duration_value,
+      duration_unit,
+      reason,
+      attempt_id,
+    }).then(unwrap),
+  listTemporaryAllows: () =>
+    request<TemporaryAllowList>("ListTemporaryAllows").then(unwrap),
+  removeTemporaryAllow: (id: string) =>
+    request<null>("RemoveTemporaryAllow", { id }).then(unwrap),
 
   listHistory: (limit: number = 50) => request<Session[]>("ListHistory", { limit }).then(unwrap),
   clearHistory: () => request<null>("ClearHistory").then(unwrap),
 
   getSettings: () => request<AppSettings>("GetSettings").then(unwrap),
-  updateSettings: (os_allowlist_enabled: boolean) => request<null>("UpdateSettings", { os_allowlist_enabled }).then(unwrap),
+  updateSettings: (settings: {
+    os_allowlist_enabled: boolean;
+    stop_challenge_lockdown?: boolean;
+    stop_challenge_focus?: boolean;
+  }) =>
+    request<null>("UpdateSettings", {
+      os_allowlist_enabled: settings.os_allowlist_enabled,
+      stop_challenge_lockdown: settings.stop_challenge_lockdown ?? true,
+      stop_challenge_focus: settings.stop_challenge_focus ?? false,
+    }).then(unwrap),
 
   clearLastBlockedApp: () => request<null>("ClearLastBlockedApp").then(unwrap),
   listSchedules: async (): Promise<Schedule[]> => {

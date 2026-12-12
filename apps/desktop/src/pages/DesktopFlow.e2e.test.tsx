@@ -115,7 +115,7 @@ describe("Desktop E2E Flow", () => {
     expect(await screen.findByText(/ready to focus/i)).toBeTruthy();
 
     // 5. Start Focus Session
-    startSession.mockResolvedValue(null);
+    startSession.mockResolvedValue({ challenge_pass: null });
     getStatusSafe.mockResolvedValue({
       ok: true,
       data: {

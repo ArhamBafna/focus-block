@@ -41,10 +41,14 @@ const everyCommand: [string, () => Promise<unknown>][] = [
   ["deletePreset", () => mod.deletePreset("p1")],
   ["startSession", () => mod.startSession("blocklist", 25)],
   ["stopSession", () => mod.stopSession()],
+  ["prepareTemporaryAllow", () => mod.prepareTemporaryAllow()],
+  ["addTemporaryAllow", () => mod.addTemporaryAllow("docs.com", 5, "minutes", "docs", "att-1")],
+  ["listTemporaryAllows", () => mod.listTemporaryAllows()],
+  ["removeTemporaryAllow", () => mod.removeTemporaryAllow("temp-1")],
   ["listHistory", () => mod.listHistory()],
   ["clearHistory", () => mod.clearHistory()],
   ["getSettings", () => mod.getSettings()],
-  ["updateSettings", () => mod.updateSettings(true)],
+  ["updateSettings", () => mod.updateSettings({ os_allowlist_enabled: true, stop_challenge_lockdown: true, stop_challenge_focus: false })],
 ];
 
 describe("daemon-down transport failure", () => {

@@ -26,7 +26,11 @@ const repairExtensionBridgeMock = vi.mocked(ipc.repairExtensionBridge);
 describe("Desktop Settings page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    getSettingsMock.mockResolvedValue({ os_allowlist_enabled: true });
+    getSettingsMock.mockResolvedValue({
+      os_allowlist_enabled: true,
+      stop_challenge_lockdown: true,
+      stop_challenge_focus: false,
+    });
     checkExtensionBridgeMock.mockResolvedValue({
       linked: true,
       manifest_path: "C:\\path\\com.focusblock.bridge.json",

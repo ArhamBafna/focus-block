@@ -28,6 +28,16 @@ pub enum SessionEndReason {
     Stopped,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemporaryAllowRecord {
+    pub id: String,
+    pub domain: String,
+    pub reason: String,
+    pub created_at: DateTime<Utc>,
+    pub duration_sec: u64,
+    pub expires_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     pub id: Uuid,
@@ -43,6 +53,10 @@ pub struct Session {
     pub app_block_targets_snapshot: Vec<AppBlockTarget>,
     #[serde(default)]
     pub scheduled_schedule_id: Option<String>,
+    #[serde(default)]
+    pub temporary_allows: Vec<TemporaryAllowRecord>,
+    #[serde(default)]
+    pub temp_allow_count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +109,8 @@ impl Session {
             whitelist_snapshot: whitelist,
             app_block_targets_snapshot: app_block_targets,
             scheduled_schedule_id: None,
+            temporary_allows: Vec::new(),
+            temp_allow_count: 0,
         }
     }
 
@@ -104,18 +120,26 @@ impl Session {
     }
 
     pub fn remaining_sec(&self) -> Option<u64> {
+        self.remaining_sec_at(Utc::now())
+    }
+
+    pub fn remaining_sec_at(&self, now: DateTime<Utc>) -> Option<u64> {
         if self.planned_duration_sec == 0 {
             return None;
         }
-        let elapsed = (Utc::now() - self.started_at).num_seconds().max(0) as u64;
+        let elapsed = (now - self.started_at).num_seconds().max(0) as u64;
         self.planned_duration_sec.saturating_sub(elapsed).into()
     }
 
     pub fn is_expired(&self) -> bool {
+        self.is_expired_at(Utc::now())
+    }
+
+    pub fn is_expired_at(&self, now: DateTime<Utc>) -> bool {
         if self.planned_duration_sec == 0 {
             return false;
         }
-        let elapsed = (Utc::now() - self.started_at).num_seconds().max(0) as u64;
+        let elapsed = (now - self.started_at).num_seconds().max(0) as u64;
         elapsed >= self.planned_duration_sec
     }
 
@@ -123,8 +147,13 @@ impl Session {
     ///
     /// Records the end timestamp and terminal status in one step. Returns
     /// `false` (and changes nothing) when the session already ended, making
-    /// double-end impossible. The serialized shape is unchanged.
+    /// double-end impossible. Also clears any active temporary allows so they
+    /// never outlive the session.
     pub fn end(&mut self, reason: SessionEndReason) -> bool {
+        self.end_at(reason, Utc::now())
+    }
+
+    pub fn end_at(&mut self, reason: SessionEndReason, now: DateTime<Utc>) -> bool {
         if self.status != SessionStatus::Active {
             return false;
         }
@@ -132,7 +161,8 @@ impl Session {
             SessionEndReason::Completed => SessionStatus::Completed,
             SessionEndReason::Stopped => SessionStatus::Stopped,
         };
-        self.ended_at = Some(Utc::now());
+        self.ended_at = Some(now);
+        self.temporary_allows.clear();
         true
     }
 }

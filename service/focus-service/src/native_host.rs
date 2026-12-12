@@ -337,6 +337,7 @@ mod windows_host {
             whitelist: Vec::new(),
             blocked_domains: Vec::new(),
             allowed_domains: Vec::new(),
+            temporary_allows: Vec::new(),
             version: env!("CARGO_PKG_VERSION").to_string(),
             expires_at: Some(Utc::now()),
             error,
@@ -410,6 +411,8 @@ mod windows_host {
                 IpcRequest::ClearHistory,
                 IpcRequest::UpdateSettings {
                     os_allowlist_enabled: false,
+                    stop_challenge_lockdown: false,
+                    stop_challenge_focus: false,
                 },
                 IpcRequest::CreatePreset {
                     name: "p".into(),
@@ -462,7 +465,14 @@ mod windows_host {
                 duration_minutes: 25,
                 preset_id: None,
             }));
-            assert!(!native_request_allowed(&IpcRequest::StopSession));
+            assert!(!native_request_allowed(&IpcRequest::StopSession {
+                pass: None
+            }));
+            assert!(!native_request_allowed(&IpcRequest::PrepareTemporaryAllow));
+            assert!(!native_request_allowed(&IpcRequest::ListTemporaryAllows));
+            assert!(!native_request_allowed(&IpcRequest::RemoveTemporaryAllow {
+                id: "t1".into()
+            }));
         }
 
         #[test]

@@ -696,7 +696,7 @@ impl Drop for TierBEnvironment {
         }
         // Best effort: release the session first, then remove the service.
         let _ = runtime().block_on(IpcClient::with_timeout(
-            IpcRequest::StopSession,
+            IpcRequest::StopSession { pass: None },
             Duration::from_secs(5),
         ));
         service_stop();

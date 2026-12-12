@@ -104,17 +104,19 @@ fn tier_b_service_lifecycle_start_stop_and_restart() {
     wait_for_service_ready(Duration::from_secs(30));
     run.record("service installed, started, and answering IPC");
 
-    require_ok(
-        ipc(
-            IpcRequest::StartSession {
-                mode: SessionMode::Lockdown,
-                duration_minutes: 30,
-                preset_id: None,
-            },
-            Duration::from_secs(15),
-        ),
-        "start session",
-    );
+    let challenge_pass = match ipc(
+        IpcRequest::StartSession {
+            mode: SessionMode::Lockdown,
+            duration_minutes: 30,
+            preset_id: None,
+        },
+        Duration::from_secs(15),
+    ) {
+        IpcResponse::Ok {
+            data: ResponseData::SessionStarted(started),
+        } => started.challenge_pass.map(Into::into),
+        other => panic!("start session failed: {other:?}"),
+    };
     let status = wait_for_status(Duration::from_secs(20), |status| {
         status.active_session.is_some() && status.enforcement_mode == EnforcementMode::KernelEvents
     });
@@ -139,7 +141,12 @@ fn tier_b_service_lifecycle_start_stop_and_restart() {
     run.record("active session: dummy terminated on launch");
 
     require_ok(
-        ipc(IpcRequest::StopSession, Duration::from_secs(15)),
+        ipc(
+            IpcRequest::StopSession {
+                pass: challenge_pass,
+            },
+            Duration::from_secs(15),
+        ),
         "stop session",
     );
     let status = wait_for_status(Duration::from_secs(20), |status| {

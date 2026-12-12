@@ -131,7 +131,7 @@ export default function Settings() {
     setSaving(true);
     setSaveError(null);
     try {
-      await ipc.updateSettings(newVal);
+      await ipc.updateSettings({ ...settings, os_allowlist_enabled: newVal });
       setSettings({ ...settings, os_allowlist_enabled: newVal });
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : "Could not save setting.");

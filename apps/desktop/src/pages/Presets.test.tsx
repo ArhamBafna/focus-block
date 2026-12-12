@@ -82,7 +82,7 @@ describe("Presets page", () => {
 
   it("starts a session with the preset's own values and navigates home", async () => {
     listPresets.mockResolvedValue([preset()]);
-    startSession.mockResolvedValue(null);
+    startSession.mockResolvedValue({ challenge_pass: null });
 
     await act(async () => {
       renderPresets();
@@ -135,7 +135,7 @@ describe("Presets page", () => {
     listPresets.mockResolvedValue([preset()]);
     let resolveStart!: () => void;
     startSession.mockImplementation(
-      () => new Promise<null>((resolve) => { resolveStart = () => resolve(null); })
+      () => new Promise((resolve) => { resolveStart = () => resolve({ challenge_pass: null }); })
     );
 
     await act(async () => {

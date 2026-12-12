@@ -1,86 +1,246 @@
-use crate::{Preset, Schedule, Session, SessionMode};
+use crate::{Preset, Schedule, Session, SessionMode, TemporaryAllowRecord};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub const PIPE_NAME: &str = r"\\.\pipe\focusblock";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "cmd", content = "data")]
-pub enum IpcRequest {
-    Ping,
-    Health,
-    GetStatus,
-    ListBlocklist,
-    AddBlocklist {
-        domain: String,
-    },
-    RemoveBlocklist {
-        id: i64,
-    },
-    /// Domain-keyed removal used by browser mutations, which never know the
-    /// authoritative database id.
-    RemoveBlocklistDomain {
-        domain: String,
-    },
-    ListAppBlockTargets,
-    AddAppBlockTarget {
-        target: AppBlockTarget,
-    },
-    RemoveAppBlockTarget {
-        id: i64,
-    },
-    ListWhitelist,
-    AddWhitelist {
-        domain: String,
-    },
-    RemoveWhitelist {
-        id: i64,
-    },
-    /// Domain-keyed removal used by browser mutations, which never know the
-    /// authoritative database id.
-    RemoveWhitelistDomain {
-        domain: String,
-    },
-    ListPresets,
-    CreatePreset {
-        name: String,
-        mode: SessionMode,
-        duration_minutes: u32,
-        blocklist: Vec<String>,
-        whitelist: Vec<String>,
-    },
-    DeletePreset {
-        id: Uuid,
-    },
-    StartSession {
-        mode: SessionMode,
-        duration_minutes: u32,
-        preset_id: Option<Uuid>,
-    },
-    StopSession,
-    ListHistory {
-        limit: u32,
-    },
-    ClearHistory,
-    GetSettings,
-    UpdateSettings {
-        os_allowlist_enabled: bool,
-    },
-    /// Canonical, service-owned browser policy used by the native-messaging host.
-    GetActivePolicy,
-    /// Clear the most recent blocked application notification after user dismisses it.
-    ClearLastBlockedApp,
-    ListSchedules,
-    CreateSchedule {
-        schedule: Schedule,
-    },
-    UpdateSchedule {
-        schedule: Schedule,
-    },
-    DeleteSchedule {
-        id: String,
-    },
+fn default_stop_challenge_lockdown() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChallengePass {
+    pub token: String,
+    pub session_id: Uuid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChallengePassView {
+    pub token: String,
+    pub session_id: Uuid,
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+impl From<ChallengePassView> for ChallengePass {
+    fn from(view: ChallengePassView) -> Self {
+        Self {
+            token: view.token,
+            session_id: view.session_id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionStarted {
+    pub challenge_pass: Option<ChallengePassView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TemporaryAllowUnit {
+    Seconds,
+    Minutes,
+    Hours,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemporaryAllowPrepareResult {
+    pub attempt_id: String,
+    pub wait_sec: u64,
+    pub ready_at: DateTime<Utc>,
+    pub used_count: u32,
+    pub max_count: u32,
+    pub remaining_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemporaryAllowList {
+    pub temporary_allows: Vec<TemporaryAllowRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PolicyTemporaryAllow {
+    pub domain: String,
+    pub expires_at: DateTime<Utc>,
+}
+
+macro_rules! define_ipc_request {
+    (
+        $(#[$enum_meta:meta])*
+        pub enum IpcRequest {
+            $(
+                $(#[$vmeta:meta])*
+                $vname:ident
+                $({
+                    $(
+                        $(#[$fmeta:meta])*
+                        $fname:ident : $ftype:ty
+                    ),* $(,)?
+                })?
+            ),* $(,)?
+        }
+    ) => {
+        $(#[$enum_meta])*
+        #[derive(Debug, Clone, Serialize)]
+        #[serde(tag = "cmd", content = "data")]
+        pub enum IpcRequest {
+            $(
+                $(#[$vmeta])*
+                $vname $({
+                    $(
+                        $(#[$fmeta])*
+                        $fname : $ftype
+                    ),*
+                })?,
+            )*
+        }
+
+        #[derive(Deserialize)]
+        #[serde(tag = "cmd", content = "data")]
+        enum IpcRequestWire {
+            $(
+                $vname $({
+                    $(
+                        $(#[$fmeta])*
+                        $fname : $ftype
+                    ),*
+                })?,
+            )*
+        }
+
+        impl From<IpcRequestWire> for IpcRequest {
+            fn from(wire: IpcRequestWire) -> Self {
+                match wire {
+                    $(
+                        IpcRequestWire::$vname $({ $($fname),* })? => {
+                            Self::$vname $({ $($fname),* })?
+                        }
+                    ),*
+                }
+            }
+        }
+    };
+}
+
+define_ipc_request! {
+    pub enum IpcRequest {
+        Ping,
+        Health,
+        GetStatus,
+        ListBlocklist,
+        AddBlocklist {
+            domain: String,
+        },
+        RemoveBlocklist {
+            id: i64,
+        },
+        /// Domain-keyed removal used by browser mutations, which never know the
+        /// authoritative database id.
+        RemoveBlocklistDomain {
+            domain: String,
+        },
+        ListAppBlockTargets,
+        AddAppBlockTarget {
+            target: AppBlockTarget,
+        },
+        RemoveAppBlockTarget {
+            id: i64,
+        },
+        ListWhitelist,
+        AddWhitelist {
+            domain: String,
+        },
+        RemoveWhitelist {
+            id: i64,
+        },
+        /// Domain-keyed removal used by browser mutations, which never know the
+        /// authoritative database id.
+        RemoveWhitelistDomain {
+            domain: String,
+        },
+        ListPresets,
+        CreatePreset {
+            name: String,
+            mode: SessionMode,
+            duration_minutes: u32,
+            blocklist: Vec<String>,
+            whitelist: Vec<String>,
+        },
+        DeletePreset {
+            id: Uuid,
+        },
+        StartSession {
+            mode: SessionMode,
+            duration_minutes: u32,
+            preset_id: Option<Uuid>,
+        },
+        StopSession {
+            #[serde(default)]
+            pass: Option<ChallengePass>,
+        },
+        PrepareTemporaryAllow,
+        AddTemporaryAllow {
+            domain: String,
+            duration_value: u32,
+            duration_unit: TemporaryAllowUnit,
+            reason: String,
+            attempt_id: String,
+        },
+        ListTemporaryAllows,
+        RemoveTemporaryAllow {
+            id: String,
+        },
+        ListHistory {
+            limit: u32,
+        },
+        ClearHistory,
+        GetSettings,
+        UpdateSettings {
+            os_allowlist_enabled: bool,
+            #[serde(default = "default_stop_challenge_lockdown")]
+            stop_challenge_lockdown: bool,
+            #[serde(default)]
+            stop_challenge_focus: bool,
+        },
+        /// Canonical, service-owned browser policy used by the native-messaging host.
+        GetActivePolicy,
+        /// Clear the most recent blocked application notification after user dismisses it.
+        ClearLastBlockedApp,
+        ListSchedules,
+        CreateSchedule {
+            schedule: Schedule,
+        },
+        UpdateSchedule {
+            schedule: Schedule,
+        },
+        DeleteSchedule {
+            id: String,
+        },
+    }
+}
+
+impl<'de> Deserialize<'de> for IpcRequest {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let mut value = serde_json::Value::deserialize(deserializer)?;
+        if let Some(obj) = value.as_object_mut() {
+            if obj.get("cmd").and_then(|v| v.as_str()) == Some("StopSession") {
+                match obj.get("data") {
+                    None | Some(serde_json::Value::Null) => {
+                        obj.insert("data".into(), serde_json::json!({}));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        IpcRequestWire::deserialize(value)
+            .map(Into::into)
+            .map_err(serde::de::Error::custom)
+    }
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -108,6 +268,10 @@ pub enum ResponseData {
     Settings(AppSettings),
     Policy(BlockingPolicySnapshot),
     Schedules(ScheduleList),
+    TemporaryAllowPrepared(TemporaryAllowPrepareResult),
+    TemporaryAllow(TemporaryAllowRecord),
+    TemporaryAllows(TemporaryAllowList),
+    SessionStarted(SessionStarted),
     Id(i64),
 }
 
@@ -204,9 +368,23 @@ pub struct DiscoveredApp {
     pub category: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
     pub os_allowlist_enabled: bool,
+    #[serde(default = "default_stop_challenge_lockdown")]
+    pub stop_challenge_lockdown: bool,
+    #[serde(default)]
+    pub stop_challenge_focus: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            os_allowlist_enabled: true,
+            stop_challenge_lockdown: true,
+            stop_challenge_focus: false,
+        }
+    }
 }
 
 /// Exact persisted policy for Chrome and other service consumers. The desktop UI
@@ -219,6 +397,8 @@ pub struct BlockingPolicySnapshot {
     pub whitelist: Vec<String>,
     pub blocked_domains: Vec<String>,
     pub allowed_domains: Vec<String>,
+    #[serde(default)]
+    pub temporary_allows: Vec<PolicyTemporaryAllow>,
     pub version: String,
     pub expires_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -322,10 +502,40 @@ mod tests {
             blocklist: vec!["a.com".into()],
             whitelist: vec!["b.com".into()],
             blocked_domains: vec!["a.com".into()],
-            allowed_domains: vec!["b.com".into()],
+            allowed_domains: vec!["b.com".into(), "c.com".into()],
+            temporary_allows: vec![PolicyTemporaryAllow {
+                domain: "c.com".into(),
+                expires_at: chrono::Utc::now(),
+            }],
             version: "0.0.0".into(),
             expires_at: None,
             error: None,
+        };
+        let started_with_pass = SessionStarted {
+            challenge_pass: Some(ChallengePassView {
+                token: "pass-token".into(),
+                session_id: Uuid::nil(),
+                expires_at: Some(chrono::Utc::now()),
+            }),
+        };
+        let started_without_pass = SessionStarted {
+            challenge_pass: None,
+        };
+        let prep = TemporaryAllowPrepareResult {
+            attempt_id: "att-1".into(),
+            wait_sec: 30,
+            ready_at: chrono::Utc::now(),
+            used_count: 0,
+            max_count: 5,
+            remaining_count: 5,
+        };
+        let temp_allow = TemporaryAllowRecord {
+            id: "temp-1".into(),
+            domain: "c.com".into(),
+            reason: "docs".into(),
+            created_at: chrono::Utc::now(),
+            duration_sec: 300,
+            expires_at: chrono::Utc::now(),
         };
         let cases: Vec<ResponseData> = vec![
             ResponseData::Schedules(ScheduleList {
@@ -346,8 +556,16 @@ mod tests {
             ResponseData::Policy(policy),
             ResponseData::Presets(vec![preset]),
             ResponseData::Sessions(vec![session]),
-            ResponseData::Settings(AppSettings {
-                os_allowlist_enabled: true,
+            ResponseData::Settings(AppSettings::default()),
+            ResponseData::SessionStarted(started_with_pass),
+            ResponseData::SessionStarted(started_without_pass),
+            ResponseData::TemporaryAllowPrepared(prep),
+            ResponseData::TemporaryAllow(temp_allow.clone()),
+            ResponseData::TemporaryAllows(TemporaryAllowList {
+                temporary_allows: vec![temp_allow],
+            }),
+            ResponseData::TemporaryAllows(TemporaryAllowList {
+                temporary_allows: vec![],
             }),
             ResponseData::Id(42),
         ];
@@ -366,10 +584,78 @@ mod tests {
                 (ResponseData::Sessions(a), ResponseData::Sessions(b)) => assert_eq!(a, b),
                 (ResponseData::Settings(a), ResponseData::Settings(b)) => assert_eq!(a, b),
                 (ResponseData::Schedules(a), ResponseData::Schedules(b)) => assert_eq!(a, b),
+                (ResponseData::SessionStarted(a), ResponseData::SessionStarted(b)) => {
+                    assert_eq!(a, b)
+                }
+                (
+                    ResponseData::TemporaryAllowPrepared(a),
+                    ResponseData::TemporaryAllowPrepared(b),
+                ) => assert_eq!(a, b),
+                (ResponseData::TemporaryAllow(a), ResponseData::TemporaryAllow(b)) => {
+                    assert_eq!(a, b)
+                }
+                (ResponseData::TemporaryAllows(a), ResponseData::TemporaryAllows(b)) => {
+                    assert_eq!(a, b)
+                }
                 (ResponseData::Id(a), ResponseData::Id(b)) => assert_eq!(a, b),
                 other => panic!("variant mis-decoded: {:?}", other.1),
             }
         }
+    }
+
+    #[test]
+    fn tokenless_stop_session_decodes_across_legacy_and_empty_data_shapes() {
+        for raw in [
+            r#"{"cmd":"StopSession"}"#,
+            r#"{"cmd":"StopSession","data":null}"#,
+            r#"{"cmd":"StopSession","data":{}}"#,
+            r#"{"cmd":"StopSession","data":{"pass":null}}"#,
+        ] {
+            let decoded: IpcRequest =
+                serde_json::from_str(raw).unwrap_or_else(|e| panic!("failed on {raw}: {e}"));
+            assert!(matches!(decoded, IpcRequest::StopSession { pass: None }));
+        }
+
+        let sid = Uuid::new_v4();
+        let with_pass = IpcRequest::StopSession {
+            pass: Some(ChallengePass {
+                token: "tok-123".into(),
+                session_id: sid,
+            }),
+        };
+        let json = serde_json::to_value(&with_pass).expect("serialize");
+        let decoded: IpcRequest = serde_json::from_value(json).expect("deserialize");
+        assert!(matches!(
+            decoded,
+            IpcRequest::StopSession { pass: Some(p) } if p.token == "tok-123" && p.session_id == sid
+        ));
+    }
+
+    #[test]
+    fn settings_defaults_apply_when_new_fields_are_omitted() {
+        let decoded: AppSettings =
+            serde_json::from_str(r#"{"os_allowlist_enabled":false}"#).expect("decode settings");
+        assert_eq!(
+            decoded,
+            AppSettings {
+                os_allowlist_enabled: false,
+                stop_challenge_lockdown: true,
+                stop_challenge_focus: false,
+            }
+        );
+
+        let update: IpcRequest = serde_json::from_str(
+            r#"{"cmd":"UpdateSettings","data":{"os_allowlist_enabled":true}}"#,
+        )
+        .expect("decode legacy update");
+        assert!(matches!(
+            update,
+            IpcRequest::UpdateSettings {
+                os_allowlist_enabled: true,
+                stop_challenge_lockdown: true,
+                stop_challenge_focus: false,
+            }
+        ));
     }
 
     #[test]

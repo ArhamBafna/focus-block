@@ -33,6 +33,24 @@ pub fn normalize_domain(input: &str) -> Option<String> {
     Some(domain)
 }
 
+/// Normalize a domain or leading-`*` wildcard for temporary-allow inputs.
+/// Matches the extension's `normalizeDomainInput` contract.
+pub fn normalize_domain_or_wildcard(input: &str) -> Option<String> {
+    let trimmed = input.trim().to_ascii_lowercase();
+    if let Some(rest) = trimmed.strip_prefix('*') {
+        let match_text = rest.trim();
+        if match_text.is_empty()
+            || !match_text
+                .bytes()
+                .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-'))
+        {
+            return None;
+        }
+        return Some(format!("*{match_text}"));
+    }
+    normalize_domain(input)
+}
+
 /// Returns true if `host` matches `rule` (exact or subdomain suffix).
 pub fn domain_matches(host: &str, rule: &str) -> bool {
     let host = normalize_domain(host).unwrap_or_else(|| host.to_lowercase());
@@ -90,5 +108,19 @@ mod tests {
         assert!(domain_matches("m.youtube.com", "youtube.com"));
         assert!(domain_matches("www.reddit.com", "reddit.com"));
         assert!(!domain_matches("notyoutube.com", "youtube.com"));
+    }
+
+    #[test]
+    fn normalizes_wildcards_and_domains_for_temporary_allows() {
+        assert_eq!(
+            normalize_domain_or_wildcard("  *Game "),
+            Some("*game".into())
+        );
+        assert_eq!(
+            normalize_domain_or_wildcard("https://www.YouTube.com/watch?v=1"),
+            Some("youtube.com".into())
+        );
+        assert_eq!(normalize_domain_or_wildcard("*"), None);
+        assert_eq!(normalize_domain_or_wildcard("*bad space"), None);
     }
 }

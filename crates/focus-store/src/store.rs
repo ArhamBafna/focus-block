@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use focus_core::protocol::DomainEntry;
 use focus_core::{
     normalize_domain, AppBlockEntry, AppBlockTarget, Preset, Schedule, Session, SessionMode,
+    TemporaryAllowRecord,
 };
 use rusqlite::{params, Connection};
 use std::path::{Path, PathBuf};
@@ -12,7 +13,11 @@ use uuid::Uuid;
 
 /// Every setting default is declared here and nowhere else. `migrate` seeds
 /// these rows; the getters fall back to them when a row is missing.
-const SETTING_DEFAULTS: &[(&str, &str)] = &[("os_allowlist_enabled", "true")];
+const SETTING_DEFAULTS: &[(&str, &str)] = &[
+    ("os_allowlist_enabled", "true"),
+    ("stop_challenge_lockdown", "true"),
+    ("stop_challenge_focus", "false"),
+];
 
 /// Ceiling on the blocklist and the whitelist. Comfortably inside Chrome's
 /// documented 30,000 dynamic-rule ceiling at two rules per entry, and inside the
@@ -76,6 +81,8 @@ impl FocusStore {
         self.conn.execute_batch(SCHEMA)?;
         self.add_sessions_app_target_snapshot_column()?;
         self.add_sessions_scheduled_schedule_id_column()?;
+        self.add_sessions_temporary_allows_column()?;
+        self.add_sessions_temp_allow_count_column()?;
         // Migrate and purge legacy folder targets so only executable and package remain
         let _ = self.conn.execute(
             "DELETE FROM app_block_targets WHERE target_kind = 'folder'",
@@ -423,7 +430,7 @@ impl FocusStore {
         let mode_str = codec::encode_mode(session.mode);
         let status_str = codec::encode_status(session.status);
         self.conn.execute(
-            "INSERT OR REPLACE INTO sessions (id, preset_id, mode, started_at, ended_at, planned_duration_sec, status, blocklist_snapshot, whitelist_snapshot, app_block_targets_snapshot, scheduled_schedule_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            "INSERT OR REPLACE INTO sessions (id, preset_id, mode, started_at, ended_at, planned_duration_sec, status, blocklist_snapshot, whitelist_snapshot, app_block_targets_snapshot, scheduled_schedule_id, temporary_allows, temp_allow_count) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 session.id.to_string(),
                 session.preset_id.map(|id| id.to_string()),
@@ -438,6 +445,8 @@ impl FocusStore {
                 serde_json::to_string(&session.whitelist_snapshot)?,
                 serde_json::to_string(&session.app_block_targets_snapshot)?,
                 session.scheduled_schedule_id,
+                serde_json::to_string(&session.temporary_allows)?,
+                i64::from(session.temp_allow_count),
             ],
         )?;
         Ok(())
@@ -445,7 +454,7 @@ impl FocusStore {
 
     pub fn get_active_session(&self) -> Result<Option<Session>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, preset_id, mode, started_at, ended_at, planned_duration_sec, status, blocklist_snapshot, whitelist_snapshot, app_block_targets_snapshot, scheduled_schedule_id FROM sessions WHERE status = 'active' ORDER BY started_at DESC LIMIT 1",
+            "SELECT id, preset_id, mode, started_at, ended_at, planned_duration_sec, status, blocklist_snapshot, whitelist_snapshot, app_block_targets_snapshot, scheduled_schedule_id, temporary_allows, temp_allow_count FROM sessions WHERE status = 'active' ORDER BY started_at DESC LIMIT 1",
         )?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
@@ -463,7 +472,7 @@ impl FocusStore {
 
     pub fn list_history(&self, limit: u32) -> Result<Vec<Session>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, preset_id, mode, started_at, ended_at, planned_duration_sec, status, blocklist_snapshot, whitelist_snapshot, app_block_targets_snapshot, scheduled_schedule_id FROM sessions WHERE status != 'active' ORDER BY started_at DESC LIMIT ?1",
+            "SELECT id, preset_id, mode, started_at, ended_at, planned_duration_sec, status, blocklist_snapshot, whitelist_snapshot, app_block_targets_snapshot, scheduled_schedule_id, temporary_allows, temp_allow_count FROM sessions WHERE status != 'active' ORDER BY started_at DESC LIMIT ?1",
         )?;
         let mut rows = stmt.query(params![limit])?;
         let mut sessions = Vec::new();
@@ -599,6 +608,34 @@ impl FocusStore {
         }
         Ok(())
     }
+
+    fn add_sessions_temporary_allows_column(&self) -> Result<(), StoreError> {
+        let mut stmt = self.conn.prepare("PRAGMA table_info(sessions)")?;
+        let columns = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        if !columns.iter().any(|column| column == "temporary_allows") {
+            self.conn.execute_batch(
+                "ALTER TABLE sessions ADD COLUMN temporary_allows TEXT NOT NULL DEFAULT '[]';",
+            )?;
+        }
+        Ok(())
+    }
+
+    fn add_sessions_temp_allow_count_column(&self) -> Result<(), StoreError> {
+        let mut stmt = self.conn.prepare("PRAGMA table_info(sessions)")?;
+        let columns = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        if !columns.iter().any(|column| column == "temp_allow_count") {
+            self.conn.execute_batch(
+                "ALTER TABLE sessions ADD COLUMN temp_allow_count INTEGER NOT NULL DEFAULT 0;",
+            )?;
+        }
+        Ok(())
+    }
 }
 
 /// Ok(session) for a good row; Err(CorruptRow) marks a row that should be
@@ -618,6 +655,23 @@ fn row_to_session(row: &rusqlite::Row<'_>) -> Result<Session, StoreError> {
             );
             Vec::new()
         });
+    let temporary_allows: Vec<TemporaryAllowRecord> = row
+        .get::<_, Option<String>>(11)
+        .ok()
+        .flatten()
+        .and_then(|raw| match serde_json::from_str(&raw) {
+            Ok(parsed) => Some(parsed),
+            Err(e) => {
+                tracing::warn!("unparseable temporary_allows JSON in database ({e}), using empty list");
+                None
+            }
+        })
+        .unwrap_or_default();
+    let temp_allow_count: u32 = row
+        .get::<_, i64>(12)
+        .ok()
+        .and_then(|v| u32::try_from(v.max(0)).ok())
+        .unwrap_or(0);
 
     let id = codec::parse_id(&row.get::<_, String>(0)?)
         .map_err(|e| StoreError::CorruptRow(e.to_string()))?;
@@ -651,6 +705,8 @@ fn row_to_session(row: &rusqlite::Row<'_>) -> Result<Session, StoreError> {
         whitelist_snapshot: whitelist,
         app_block_targets_snapshot: app_block_targets,
         scheduled_schedule_id: row.get(10).ok(),
+        temporary_allows,
+        temp_allow_count,
     })
 }
 
@@ -1121,5 +1177,68 @@ mod tests {
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].status, SessionStatus::Stopped);
         assert!(store.get_active_session().expect("ok").is_none());
+    }
+
+    #[test]
+    fn stop_challenge_setting_defaults_apply_even_when_rows_are_absent() {
+        let store = memory_store();
+        assert!(store.get_setting_bool("stop_challenge_lockdown").expect("read"));
+        assert!(!store.get_setting_bool("stop_challenge_focus").expect("read"));
+
+        store
+            .conn
+            .execute(
+                "DELETE FROM settings WHERE key IN ('stop_challenge_lockdown', 'stop_challenge_focus')",
+                [],
+            )
+            .expect("delete rows");
+        assert!(store.get_setting_bool("stop_challenge_lockdown").expect("fallback"));
+        assert!(!store.get_setting_bool("stop_challenge_focus").expect("fallback"));
+    }
+
+    #[test]
+    fn temporary_allows_persist_across_store_reopen_and_legacy_rows_default_empty() {
+        let dir = temp_case_dir("temp-allows");
+        let db_path = dir.join("data.db");
+
+        let mut session = Session::new(SessionMode::Lockdown, 600, vec![], vec![], vec![], None);
+        session.temp_allow_count = 2;
+        session.temporary_allows.push(TemporaryAllowRecord {
+            id: "temp-1".into(),
+            domain: "docs.com".into(),
+            reason: "Read API docs".into(),
+            created_at: Utc::now(),
+            duration_sec: 300,
+            expires_at: Utc::now() + chrono::Duration::seconds(300),
+        });
+
+        {
+            let store = FocusStore::open(&db_path).expect("open store");
+            store.save_session(&session).expect("save session");
+            // Legacy row without temporary_allows/temp_allow_count populated explicitly
+            store
+                .conn
+                .execute(
+                    "INSERT INTO sessions (id, preset_id, mode, started_at, planned_duration_sec, status) VALUES ('00000000-0000-0000-0000-000000000099', NULL, 'blocklist', '2026-01-01T00:00:00Z', 60, 'completed')",
+                    [],
+                )
+                .expect("insert legacy row");
+        }
+
+        let reopened = FocusStore::open(&db_path).expect("reopen store");
+        let active = reopened
+            .get_active_session()
+            .expect("get active")
+            .expect("active exists");
+        assert_eq!(active.temp_allow_count, 2);
+        assert_eq!(active.temporary_allows.len(), 1);
+        assert_eq!(active.temporary_allows[0].domain, "docs.com");
+
+        let history = reopened.list_history(10).expect("history");
+        assert_eq!(history.len(), 1);
+        assert!(history[0].temporary_allows.is_empty());
+        assert_eq!(history[0].temp_allow_count, 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
