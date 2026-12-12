@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ipc,
   DomainEntry,
@@ -7,6 +7,18 @@ import {
   TemporaryAllowUnit,
 } from "../lib/ipc";
 import { Clock, Plus, Trash } from "@phosphor-icons/react";
+
+export function shouldRefreshWhitelistOnStorageChange(
+  changes: Record<string, unknown>,
+  area: chrome.storage.AreaName
+): boolean {
+  if (area !== "local") return false;
+  return (
+    "whitelist" in changes ||
+    "temporary_allowlist" in changes ||
+    "active_session" in changes
+  );
+}
 
 function remainingTime(expiresAt: number, now: number): string {
   const remainingSeconds = Math.max(0, Math.ceil((expiresAt - now) / 1000));
@@ -72,13 +84,16 @@ export default function Whitelist() {
   const [submittingTemp, setSubmittingTemp] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
+  const fetchSeqRef = useRef(0);
 
   const fetchDomains = async () => {
+    const seq = ++fetchSeqRef.current;
     try {
       const [permanent, temporary] = await Promise.all([
         ipc.listWhitelist(),
         ipc.listTemporaryAllows(),
       ]);
+      if (seq !== fetchSeqRef.current) return;
       setDomains(permanent);
       setTemporaryAllows(temporary);
     } catch (e) {
@@ -91,15 +106,26 @@ export default function Whitelist() {
     ipc.takeSyncError().then((message) => {
       if (message) setError(message);
     }).catch(() => undefined);
-    const interval = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(interval);
-  }, []);
 
-  useEffect(() => {
-    if (temporaryAllows.some((entry) => entry.expires_at <= now)) {
-      void fetchDomains();
-    }
-  }, [now, temporaryAllows]);
+    // Event-driven refresh: the worker owns expiry pruning and writes the
+    // updated temporary_allowlist when entries expire on its alarm tick.
+    const onStorageChanged = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      area: chrome.storage.AreaName
+    ) => {
+      if (shouldRefreshWhitelistOnStorageChange(changes, area)) {
+        void fetchDomains();
+      }
+    };
+    chrome.storage?.onChanged?.addListener?.(onStorageChanged);
+
+    const interval = window.setInterval(() => setNow(Date.now()), 250);
+    return () => {
+      fetchSeqRef.current += 1;
+      window.clearInterval(interval);
+      chrome.storage?.onChanged?.removeListener?.(onStorageChanged);
+    };
+  }, []);
 
   useEffect(() => {
     if (tempStep === "wait" && tempAttempt && now >= tempAttempt.ready_at) {

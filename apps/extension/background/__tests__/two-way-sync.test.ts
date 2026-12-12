@@ -245,4 +245,56 @@ describe("two-way site list sync", () => {
     expect(domains("whitelist")).toEqual(["allowed.example"]);
     expect(queue()).toHaveLength(0);
   });
+
+  it("rejects a concurrent site list edit when startSession acquires the lock first", async () => {
+    port().disconnect("native host has exited");
+    rawSet("blocklist", [{ id: 1, domain: "youtube.com" }]);
+
+    // Pause startSession inside withLock before it writes active_session so
+    // active_session is still unset when the concurrent list edit arrives.
+    const originalUpdate = chrome.declarativeNetRequest.updateDynamicRules.bind(
+      chrome.declarativeNetRequest
+    );
+    let releaseDnr!: () => void;
+    let dnrEntered!: () => void;
+    const dnrReached = new Promise<void>((resolve) => {
+      dnrEntered = resolve;
+    });
+    const dnrGate = new Promise<void>((resolve) => {
+      releaseDnr = resolve;
+    });
+    (
+      chrome.declarativeNetRequest as {
+        updateDynamicRules: typeof originalUpdate;
+      }
+    ).updateDynamicRules = async (options) => {
+      dnrEntered();
+      await dnrGate;
+      await originalUpdate(options);
+    };
+
+    const startPromise = sw.startSession("blocklist", 25);
+    await dnrReached;
+
+    const removePromise = mock.emitRuntimeMessage({
+      type: "list:remove-blocklist",
+      id: 1,
+      domain: "youtube.com",
+    });
+
+    // Let mutateSiteList progress to its pre-lock check (buggy) or lock queue (fixed).
+    await Promise.resolve();
+    await Promise.resolve();
+
+    releaseDnr();
+    await startPromise;
+
+    const response = await removePromise;
+    expect(response).toMatchObject({
+      ok: false,
+      error: SESSION_ERROR,
+    });
+    expect(domains("blocklist")).toEqual(["youtube.com"]);
+    expect(queue()).toHaveLength(0);
+  });
 });

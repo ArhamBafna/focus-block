@@ -31,6 +31,10 @@ export interface ChromeMockHandles {
   clearedAlarms: string[];
   /** Ports opened with chrome.runtime.connectNative, oldest first. */
   nativePorts: FakeNativePort[];
+  /** Listeners registered with chrome.alarms.onAlarm. */
+  alarmListeners: ((alarm: { name: string }) => void)[];
+  /** Trigger an alarm event on registered worker listeners. */
+  emitAlarm(name: string): void;
   /** Listeners registered with chrome.runtime.onMessage. */
   runtimeMessageListeners: ((
     message: unknown,
@@ -85,6 +89,7 @@ export function installChromeMock(): ChromeMockHandles {
   };
 
   const nativePorts: FakeNativePort[] = [];
+  const alarmListeners: ChromeMockHandles["alarmListeners"] = [];
   const runtimeMessageListeners: ChromeMockHandles["runtimeMessageListeners"] = [];
 
   const chromeLike = {
@@ -161,7 +166,7 @@ export function installChromeMock(): ChromeMockHandles {
       local: localArea,
       sync: localArea,
       session: localArea,
-      onChanged: { addListener: () => {} },
+      onChanged: { addListener: () => {}, removeListener: () => {} },
     },
     alarms: {
       create: (name: string, info: unknown) => {
@@ -171,7 +176,7 @@ export function installChromeMock(): ChromeMockHandles {
         clearedAlarms.push(name);
         return Promise.resolve(true);
       },
-      onAlarm: { addListener: () => {} },
+      onAlarm: { addListener: (fn: (alarm: { name: string }) => void) => alarmListeners.push(fn) },
     },
     declarativeNetRequest: {
       ResourceType: { MAIN_FRAME: 0, SUB_FRAME: 1 },
@@ -206,6 +211,12 @@ export function installChromeMock(): ChromeMockHandles {
     createdAlarms,
     clearedAlarms,
     nativePorts,
+    alarmListeners,
+    emitAlarm(name: string) {
+      for (const listener of alarmListeners) {
+        listener({ name });
+      }
+    },
     runtimeMessageListeners,
     emitRuntimeMessage(message, sender = {}) {
       return new Promise((resolve) => {

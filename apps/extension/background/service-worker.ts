@@ -2020,20 +2020,20 @@ export async function mutateSiteList(message: SiteListMutation): Promise<number 
   const isAdd = (message.type ?? "").startsWith("list:add-");
   const key: "blocklist" | "whitelist" = blocklist ? "blocklist" : "whitelist";
 
-  // The extension refuses to loosen an active session before the service ever
-  // sees the request, so the user gets an immediate explanation.
-  const active = await storageGet("active_session");
-  if (active?.status === "active") {
-    if (key === "blocklist" && !isAdd) {
-      throw new Error("Cannot remove blocked sites while a focus session is active");
-    }
-    if (key === "whitelist") {
-      throw new Error("Cannot change allowed sites while a focus session is active");
-    }
-  }
-
   const id = typeof message.id === "number" ? message.id : Date.now();
   await withLock(async () => {
+    // Check active_session inside the lock so a concurrent session start
+    // cannot slip between the guard and the list write.
+    const active = await storageGet("active_session");
+    if (active?.status === "active") {
+      if (key === "blocklist" && !isAdd) {
+        throw new Error("Cannot remove blocked sites while a focus session is active");
+      }
+      if (key === "whitelist") {
+        throw new Error("Cannot change allowed sites while a focus session is active");
+      }
+    }
+
     const list = (await storageGet(key)) ?? [];
     if (isAdd) {
       if (list.some((entry) => entry.domain === domain)) {

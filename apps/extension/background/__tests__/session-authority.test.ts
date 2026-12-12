@@ -330,6 +330,38 @@ describe("temporary allows (ADR 0002 clause 7)", () => {
     expect(rawGet("active_session")).toBeNull();
     expect(rawGet<TemporaryAllowRecord[]>("temporary_allowlist")).toEqual([]);
   });
+
+  it("removes two expired temporary allows without resurrecting either when worker pruning runs", async () => {
+    await ipc.startSession("lockdown", 30);
+    await grantTemporaryAllow("first.com", "check one", 10, "seconds");
+    await grantTemporaryAllow("second.com", "check two", 15, "seconds");
+    await grantTemporaryAllow("later.com", "still needed", 10, "minutes");
+
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    mock.emitAlarm("focus_temp_allow_expiry");
+    const [listedA, listedB] = await Promise.all([
+      ipc.listTemporaryAllows(),
+      ipc.listTemporaryAllows(),
+    ]);
+    await sw.requestReconcile();
+
+    expect(listedA.map((e) => e.domain)).toEqual(["later.com"]);
+    expect(listedB.map((e) => e.domain)).toEqual(["later.com"]);
+    expect(
+      rawGet<TemporaryAllowRecord[]>("temporary_allowlist")?.map((e) => e.domain)
+    ).toEqual(["later.com"]);
+    expect(
+      mock.dnrRules.some(
+        (rule) =>
+          rule.condition?.urlFilter === "||first.com^" ||
+          rule.condition?.urlFilter === "||second.com^"
+      )
+    ).toBe(false);
+
+    const listedAfter = await ipc.listTemporaryAllows();
+    expect(listedAfter.map((e) => e.domain)).toEqual(["later.com"]);
+  });
 });
 
 describe("mid-session settings & schedule lock (ADR 0002 clauses 3 & 5)", () => {
