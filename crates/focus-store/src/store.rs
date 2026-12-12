@@ -89,10 +89,10 @@ impl FocusStore {
         self.add_sessions_temporary_allows_column()?;
         self.add_sessions_temp_allow_count_column()?;
         // Migrate and purge legacy folder targets so only executable and package remain
-        let _ = self.conn.execute(
+        self.conn.execute(
             "DELETE FROM app_block_targets WHERE target_kind = 'folder'",
             [],
-        );
+        )?;
 
         let count: i64 = self
             .conn
@@ -106,7 +106,7 @@ impl FocusStore {
                 [],
                 |r| r.get(0),
             )
-            .ok();
+            .optional()?;
         if seeded.as_deref() != Some("1") {
             if count == 0 {
                 for (name, mode, duration, blocklist) in SEED_PRESETS {
@@ -522,26 +522,15 @@ impl FocusStore {
         let mut rows = stmt.query([])?;
         let mut presets = Vec::new();
         while let Some(row) = rows.next()? {
-            let id_raw: String = row.get(0)?;
-            let id = match codec::parse_id(&id_raw) {
-                Ok(id) => id,
-                Err(_) => {
+            match row_to_preset(row) {
+                Ok(preset) => presets.push(preset),
+                Err(StoreError::CorruptRow(message)) => {
                     // Skip the broken row, keep the rest of the list usable.
-                    tracing::warn!(id = %id_raw, "preset row has corrupt id, skipping it");
+                    tracing::warn!(reason = %message, "preset row corrupt, skipping it");
                     continue;
                 }
-            };
-            let mode = codec::parse_mode(&row.get::<_, String>(2)?);
-            let blocklist = codec::parse_domain_list(&row.get::<_, String>(4)?);
-            let whitelist = codec::parse_domain_list(&row.get::<_, String>(5)?);
-            presets.push(Preset {
-                id,
-                name: row.get(1)?,
-                mode,
-                duration_minutes: row.get(3)?,
-                blocklist,
-                whitelist,
-            });
+                Err(e) => return Err(e),
+            }
         }
         Ok(presets)
     }
@@ -588,7 +577,15 @@ impl FocusStore {
     }
 
     pub fn get_preset(&self, id: Uuid) -> Result<Option<Preset>, StoreError> {
-        Ok(self.list_presets()?.into_iter().find(|p| p.id == id))
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, mode, duration_minutes, blocklist_json, whitelist_json FROM presets WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query(params![id.to_string()])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(row_to_preset(row)?))
+        } else {
+            Ok(None)
+        }
     }
 
     pub fn save_session(&self, session: &Session) -> Result<(), StoreError> {
@@ -817,13 +814,51 @@ impl FocusStore {
     }
 }
 
+fn row_to_preset(row: &rusqlite::Row<'_>) -> Result<Preset, StoreError> {
+    let id_raw: String = row.get(0)?;
+    let id = codec::parse_id(&id_raw).map_err(|e| StoreError::CorruptRow(e.to_string()))?;
+    let mode = codec::parse_mode(&row.get::<_, String>(2)?);
+    let blocklist = codec::parse_domain_list(&row.get::<_, String>(4)?);
+    let whitelist = codec::parse_domain_list(&row.get::<_, String>(5)?);
+    Ok(Preset {
+        id,
+        name: row.get(1)?,
+        mode,
+        duration_minutes: row.get(3)?,
+        blocklist,
+        whitelist,
+    })
+}
+
 /// Ok(session) for a good row; Err(CorruptRow) marks a row that should be
-/// skipped (broken identity); other errors are real failures.
+/// skipped (e.g. broken identity, invalid timestamp, or negative duration);
+/// other errors are real failures.
 fn row_to_session(row: &rusqlite::Row<'_>) -> Result<Session, StoreError> {
     let mode = codec::parse_mode(&row.get::<_, String>(2)?);
     let status = codec::parse_status(&row.get::<_, String>(6)?);
-    let started_at: String = row.get(3)?;
-    let ended_at: Option<String> = row.get(4)?;
+    let started_at_raw: String = row.get(3)?;
+    let ended_at_raw: Option<String> = row.get(4)?;
+    let planned_duration_raw: i64 = row.get(5)?;
+
+    let started_at = DateTime::parse_from_rfc3339(&started_at_raw)
+        .map(|d| d.with_timezone(&Utc))
+        .map_err(|e| {
+            StoreError::CorruptRow(format!(
+                "invalid started_at timestamp {started_at_raw:?}: {e}"
+            ))
+        })?;
+    let ended_at = ended_at_raw
+        .map(|s| {
+            DateTime::parse_from_rfc3339(&s)
+                .map(|d| d.with_timezone(&Utc))
+                .map_err(|e| StoreError::CorruptRow(format!("invalid ended_at timestamp {s:?}: {e}")))
+        })
+        .transpose()?;
+    let planned_duration_sec = u64::try_from(planned_duration_raw).map_err(|_| {
+        StoreError::CorruptRow(format!(
+            "negative planned_duration_sec: {planned_duration_raw}"
+        ))
+    })?;
 
     let blocklist = codec::parse_domain_list(&row.get::<_, String>(7)?);
     let whitelist = codec::parse_domain_list(&row.get::<_, String>(8)?);
@@ -835,9 +870,7 @@ fn row_to_session(row: &rusqlite::Row<'_>) -> Result<Session, StoreError> {
             Vec::new()
         });
     let temporary_allows: Vec<TemporaryAllowRecord> = row
-        .get::<_, Option<String>>(11)
-        .ok()
-        .flatten()
+        .get::<_, Option<String>>(11)?
         .and_then(|raw| match serde_json::from_str(&raw) {
             Ok(parsed) => Some(parsed),
             Err(e) => {
@@ -846,11 +879,8 @@ fn row_to_session(row: &rusqlite::Row<'_>) -> Result<Session, StoreError> {
             }
         })
         .unwrap_or_default();
-    let temp_allow_count: u32 = row
-        .get::<_, i64>(12)
-        .ok()
-        .and_then(|v| u32::try_from(v.max(0)).ok())
-        .unwrap_or(0);
+    let temp_allow_count: u32 =
+        u32::try_from(row.get::<_, i64>(12)?.max(0)).unwrap_or(0);
 
     let id = codec::parse_id(&row.get::<_, String>(0)?)
         .map_err(|e| StoreError::CorruptRow(e.to_string()))?;
@@ -870,20 +900,14 @@ fn row_to_session(row: &rusqlite::Row<'_>) -> Result<Session, StoreError> {
         id,
         preset_id,
         mode,
-        started_at: DateTime::parse_from_rfc3339(&started_at)
-            .map(|d| d.with_timezone(&Utc))
-            .unwrap_or_else(|_| Utc::now()),
-        ended_at: ended_at.and_then(|s| {
-            DateTime::parse_from_rfc3339(&s)
-                .ok()
-                .map(|d| d.with_timezone(&Utc))
-        }),
-        planned_duration_sec: row.get::<_, i64>(5)? as u64,
+        started_at,
+        ended_at,
+        planned_duration_sec,
         status,
         blocklist_snapshot: blocklist,
         whitelist_snapshot: whitelist,
         app_block_targets_snapshot: app_block_targets,
-        scheduled_schedule_id: row.get(10).ok(),
+        scheduled_schedule_id: row.get(10)?,
         temporary_allows,
         temp_allow_count,
     })
@@ -1637,5 +1661,147 @@ mod tests {
             .remove_blocklist_domain("fast.example")
             .expect("default remove");
         assert!(store.blocklist_domains().expect("fast removed").is_empty());
+    }
+
+    fn read_session_row(store: &FocusStore, id: &str) -> Result<Session, StoreError> {
+        let mut stmt = store.conn.prepare(
+            "SELECT id, preset_id, mode, started_at, ended_at, planned_duration_sec, status, blocklist_snapshot, whitelist_snapshot, app_block_targets_snapshot, scheduled_schedule_id, temporary_allows, temp_allow_count FROM sessions WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query(params![id])?;
+        let row = rows.next()?.expect("seeded session row exists");
+        row_to_session(row)
+    }
+
+    #[test]
+    fn corrupt_session_started_at_returns_error_without_now_fallback() {
+        let store = memory_store();
+        let bad_active_id = "00000000-0000-0000-0000-000000000101";
+        let bad_history_id = "00000000-0000-0000-0000-000000000102";
+
+        store
+            .conn
+            .execute(
+                "INSERT INTO sessions (id, preset_id, mode, started_at, planned_duration_sec, status) VALUES (?1, NULL, 'lockdown', 'not-a-timestamp', 600, 'active')",
+                params![bad_active_id],
+            )
+            .expect("insert corrupt active row");
+        store
+            .conn
+            .execute(
+                "INSERT INTO sessions (id, preset_id, mode, started_at, planned_duration_sec, status) VALUES (?1, NULL, 'blocklist', 'garbage-ts', 300, 'completed')",
+                params![bad_history_id],
+            )
+            .expect("insert corrupt history row");
+
+        let mut valid_history = Session::new(SessionMode::Blocklist, 60, vec![], vec![], vec![], None);
+        valid_history.status = SessionStatus::Completed;
+        valid_history.ended_at = Some(Utc::now());
+        store.save_session(&valid_history).expect("save valid history");
+
+        assert!(matches!(
+            read_session_row(&store, bad_active_id),
+            Err(StoreError::CorruptRow(_))
+        ));
+        assert!(matches!(
+            read_session_row(&store, bad_history_id),
+            Err(StoreError::CorruptRow(_))
+        ));
+
+        // Corrupt active row must not be resurrected with Utc::now().
+        assert!(store.get_active_session().expect("query ok").is_none());
+
+        // History skips the corrupt row and still serves valid rows.
+        let history = store.list_history(10).expect("list history");
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].id, valid_history.id);
+    }
+
+    #[test]
+    fn corrupt_session_ended_at_returns_error() {
+        let store = memory_store();
+        let bad_ended_id = "00000000-0000-0000-0000-000000000103";
+
+        store
+            .conn
+            .execute(
+                "INSERT INTO sessions (id, preset_id, mode, started_at, ended_at, planned_duration_sec, status) VALUES (?1, NULL, 'blocklist', '2026-01-01T00:00:00Z', 'not-a-valid-end', 60, 'completed')",
+                params![bad_ended_id],
+            )
+            .expect("insert corrupt ended_at row");
+
+        assert!(matches!(
+            read_session_row(&store, bad_ended_id),
+            Err(StoreError::CorruptRow(_))
+        ));
+        assert!(store.list_history(10).expect("list history").is_empty());
+    }
+
+    #[test]
+    fn negative_planned_duration_returns_error() {
+        let store = memory_store();
+        let neg_id = "00000000-0000-0000-0000-000000000104";
+
+        store
+            .conn
+            .execute(
+                "INSERT INTO sessions (id, preset_id, mode, started_at, planned_duration_sec, status) VALUES (?1, NULL, 'lockdown', '2026-01-01T00:00:00Z', -15, 'active')",
+                params![neg_id],
+            )
+            .expect("insert negative duration row");
+
+        assert!(matches!(
+            read_session_row(&store, neg_id),
+            Err(StoreError::CorruptRow(_))
+        ));
+        assert!(store.get_active_session().expect("query ok").is_none());
+    }
+
+    #[test]
+    fn get_preset_queries_by_id_and_returns_none_when_absent() {
+        let store = memory_store();
+        let first = store
+            .create_preset(
+                "Alpha",
+                SessionMode::Blocklist,
+                25,
+                vec!["example.com".into()],
+                vec![],
+            )
+            .expect("create alpha");
+        let second = store
+            .create_preset(
+                "Beta",
+                SessionMode::Lockdown,
+                40,
+                vec![],
+                vec!["docs.rs".into()],
+            )
+            .expect("create beta");
+
+        // Even with another corrupt preset row in the table, direct lookup by id succeeds.
+        store
+            .conn
+            .execute(
+                "INSERT INTO presets (id, name, mode, duration_minutes) VALUES ('not-a-uuid', 'Broken', 'blocklist', 10)",
+                [],
+            )
+            .expect("insert corrupt preset");
+
+        let loaded_first = store
+            .get_preset(first.id)
+            .expect("get first")
+            .expect("first exists");
+        assert_eq!(loaded_first, first);
+
+        let loaded_second = store
+            .get_preset(second.id)
+            .expect("get second")
+            .expect("second exists");
+        assert_eq!(loaded_second, second);
+
+        assert!(store
+            .get_preset(Uuid::new_v4())
+            .expect("get absent")
+            .is_none());
     }
 }

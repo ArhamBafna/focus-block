@@ -1049,6 +1049,7 @@ dependencies = [
  "focus-core",
  "focus-ipc",
  "focus-store",
+ "rusqlite",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

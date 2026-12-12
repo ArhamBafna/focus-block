@@ -92,15 +92,17 @@ impl SessionManager {
         ts
     }
 
-    fn persist_suppressions(&self) {
-        if let Ok(json) = serde_json::to_string(&self.schedule_suppressed_until) {
-            let _ = self.store.set_setting("scheduled_suppressions", &json);
-        }
+    fn persist_suppressions(&self) -> Result<(), focus_store::StoreError> {
+        let json = serde_json::to_string(&self.schedule_suppressed_until)?;
+        self.store.set_setting("scheduled_suppressions", &json)?;
+        Ok(())
     }
 
     fn clear_active_stop_pass(&mut self) {
         self.active_stop_pass = None;
-        let _ = self.store.set_setting(ACTIVE_STOP_PASS_SETTING_KEY, "");
+        if let Err(error) = self.store.set_setting(ACTIVE_STOP_PASS_SETTING_KEY, "") {
+            error!("failed to clear active stop pass in store: {error}");
+        }
     }
 
     pub fn new() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
@@ -125,14 +127,20 @@ impl SessionManager {
         let active_session = store.get_active_session()?;
         let now = clock();
         let mut schedule_suppressed_until = std::collections::HashMap::new();
-        if let Ok(Some(json)) = store.get_setting("scheduled_suppressions") {
-            if let Ok(saved) = serde_json::from_str::<
-                std::collections::HashMap<String, DateTime<Utc>>,
-            >(&json)
-            {
-                for (id, until) in saved {
-                    if now < until {
-                        schedule_suppressed_until.insert(id, until);
+        if let Some(json) = store.get_setting("scheduled_suppressions")? {
+            if !json.is_empty() {
+                match serde_json::from_str::<std::collections::HashMap<String, DateTime<Utc>>>(
+                    &json,
+                ) {
+                    Ok(saved) => {
+                        for (id, until) in saved {
+                            if now < until {
+                                schedule_suppressed_until.insert(id, until);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        error!("failed to parse scheduled_suppressions setting: {error}");
                     }
                 }
             }
@@ -471,7 +479,11 @@ impl SessionManager {
                     Ok(()) => {
                         let now_utc = self.now_utc();
                         let now_local = now_utc.with_timezone(&chrono::Local);
-                        let _ = self.evaluate_schedules_at(&now_local, &now_utc);
+                        if let Err(e) = self.evaluate_schedules_at(&now_local, &now_utc) {
+                            return IpcResponse::Err {
+                                message: e.to_string(),
+                            };
+                        }
                         IpcResponse::Ok {
                             data: ResponseData::Unit(()),
                         }
@@ -526,7 +538,7 @@ impl SessionManager {
         self.schedule_suppressed_until
             .retain(|_, until| now_utc < until);
         if self.schedule_suppressed_until.len() != prev_len {
-            self.persist_suppressions();
+            self.persist_suppressions()?;
         }
 
         let schedules = self.store.list_schedules()?;
@@ -772,13 +784,18 @@ impl SessionManager {
     }
 
     fn delete_schedule(&mut self, id: &str) -> IpcResponse {
-        self.schedule_suppressed_until.remove(id);
-        self.persist_suppressions();
-        match self.store.delete_schedule(id) {
-            Ok(()) => IpcResponse::Ok {
-                data: ResponseData::Unit(()),
-            },
-            Err(e) => store_error(e),
+        if let Err(e) = self.store.delete_schedule(id) {
+            return store_error(e);
+        }
+        let previous = self.schedule_suppressed_until.remove(id);
+        if let Err(e) = self.persist_suppressions() {
+            if let Some(until) = previous {
+                self.schedule_suppressed_until.insert(id.to_string(), until);
+            }
+            return store_error(e);
+        }
+        IpcResponse::Ok {
+            data: ResponseData::Unit(()),
         }
     }
 
@@ -811,9 +828,24 @@ impl SessionManager {
                 .started_at
                 .checked_add_signed(Duration::seconds(session.planned_duration_sec as i64))
                 .unwrap_or(now);
-            self.schedule_suppressed_until
+            let previous = self
+                .schedule_suppressed_until
                 .insert(sched_id.clone(), suppressed_until);
-            self.persist_suppressions();
+            if let Err(error) = self.persist_suppressions() {
+                match previous {
+                    Some(prev) => {
+                        self.schedule_suppressed_until.insert(sched_id.clone(), prev);
+                    }
+                    None => {
+                        self.schedule_suppressed_until.remove(sched_id);
+                    }
+                }
+                return IpcResponse::Err {
+                    message: format!(
+                        "App enforcement was removed but suppression persistence failed: {error}"
+                    ),
+                };
+            }
         }
 
         session.end_at(focus_core::session::SessionEndReason::Stopped, now);
@@ -4020,5 +4052,186 @@ mod tests {
             .expect("evaluate schedules");
         assert!(manager2.pending_stop_challenge.is_none());
         let _ = p3;
+    }
+
+    #[test]
+    fn update_schedule_surfaces_store_errors() {
+        let db = TempDb::new();
+        let store = db.open();
+        let (fake, _log) = FakeEnforcer::new(EnforcementMode::KernelEvents);
+        let mut manager = SessionManager::with_enforcement(store, Box::new(fake)).expect("manager");
+
+        // Missing schedule id must fail loudly via IpcResponse::Err, not Ok.
+        let missing = Schedule {
+            id: "does-not-exist".into(),
+            start_time: "09:00".into(),
+            end_time: "10:00".into(),
+            mode: focus_core::SessionMode::Blocklist,
+            days_of_week: vec![1, 2],
+            ends_on: None,
+        };
+        match manager.handle_request(IpcRequest::UpdateSchedule { schedule: missing }) {
+            IpcResponse::Err { message } => {
+                assert!(message.contains("schedule not found"), "{message}");
+            }
+            other => panic!("expected error for missing schedule, got {other:?}"),
+        }
+
+        // Seed a real schedule, then induce a SQLite write failure on UPDATE.
+        let sched = Schedule {
+            id: "sched-fail-update".into(),
+            start_time: "09:00".into(),
+            end_time: "10:00".into(),
+            mode: focus_core::SessionMode::Blocklist,
+            days_of_week: vec![1, 2],
+            ends_on: None,
+        };
+        manager
+            .store
+            .create_schedule(&sched)
+            .expect("seed schedule");
+
+        let raw = rusqlite::Connection::open(manager.store.path()).expect("open raw sqlite");
+        raw.execute_batch(
+            "CREATE TRIGGER fail_schedule_update BEFORE UPDATE ON schedules
+             BEGIN
+                 SELECT RAISE(ABORT, 'simulated schedule write failure');
+             END;",
+        )
+        .expect("install trigger");
+
+        let mut updated = sched.clone();
+        updated.end_time = "11:00".into();
+        match manager.handle_request(IpcRequest::UpdateSchedule { schedule: updated }) {
+            IpcResponse::Err { message } => {
+                assert!(
+                    message.contains("simulated schedule write failure"),
+                    "{message}"
+                );
+            }
+            other => panic!("expected error on failed update, got {other:?}"),
+        }
+
+        assert_eq!(
+            manager
+                .store
+                .get_schedule("sched-fail-update")
+                .expect("read schedule")
+                .expect("schedule present"),
+            sched
+        );
+    }
+
+    #[test]
+    fn persist_suppressions_surfaces_store_errors_on_stop_delete_and_prune() {
+        let db = TempDb::new();
+        let store = db.open();
+        let (fake, _log) = FakeEnforcer::new(EnforcementMode::KernelEvents);
+        let (now_cell, clock) = fake_clock(Utc::now());
+        let mut manager = SessionManager::with_enforcement_and_clock(
+            store,
+            Box::new(fake),
+            clock,
+        )
+        .expect("manager");
+
+        let sched = Schedule {
+            id: "sched-supp".into(),
+            start_time: "09:00".into(),
+            end_time: "17:00".into(),
+            mode: focus_core::SessionMode::Blocklist,
+            days_of_week: vec![1, 2, 3],
+            ends_on: None,
+        };
+        manager
+            .store
+            .create_schedule(&sched)
+            .expect("seed schedule");
+
+        let mut active = Session::new(
+            focus_core::SessionMode::Blocklist,
+            1800,
+            vec![],
+            vec![],
+            vec![],
+            None,
+        )
+        .with_scheduled_schedule_id(Some("sched-supp".into()));
+        active.started_at = *now_cell.lock().unwrap();
+        manager.store.save_session(&active).expect("save session");
+        let pass = manager
+            .mint_stop_pass_for_session(&active)
+            .expect("mint pass")
+            .map(ChallengePass::from);
+        manager.active_session = Some(active);
+
+        let raw = rusqlite::Connection::open(manager.store.path()).expect("open raw sqlite");
+        raw.execute_batch(
+            "CREATE TRIGGER fail_suppression_insert BEFORE INSERT ON settings
+             WHEN NEW.key = 'scheduled_suppressions'
+             BEGIN
+                 SELECT RAISE(ABORT, 'simulated suppression write failure');
+             END;
+             CREATE TRIGGER fail_suppression_update BEFORE UPDATE ON settings
+             WHEN NEW.key = 'scheduled_suppressions'
+             BEGIN
+                 SELECT RAISE(ABORT, 'simulated suppression write failure');
+             END;",
+        )
+        .expect("install triggers");
+
+        // 1. StopSession on a scheduled session must surface suppression persistence error.
+        match manager.handle_request(IpcRequest::StopSession { pass }) {
+            IpcResponse::Err { message } => {
+                assert!(
+                    message.contains("simulated suppression write failure"),
+                    "{message}"
+                );
+            }
+            other => panic!("expected suppression persistence error on stop, got {other:?}"),
+        }
+        assert!(
+            !manager.schedule_suppressed_until.contains_key("sched-supp"),
+            "failed suppression persistence must roll back in-memory map"
+        );
+
+        // Clear active session so DeleteSchedule is allowed, then verify DeleteSchedule surfaces error.
+        manager.active_session = None;
+        let future = *now_cell.lock().unwrap() + Duration::minutes(10);
+        manager
+            .schedule_suppressed_until
+            .insert("sched-supp".into(), future);
+
+        match manager.handle_request(IpcRequest::DeleteSchedule {
+            id: "sched-supp".into(),
+        }) {
+            IpcResponse::Err { message } => {
+                assert!(
+                    message.contains("simulated suppression write failure"),
+                    "{message}"
+                );
+            }
+            other => panic!("expected suppression persistence error on delete, got {other:?}"),
+        }
+        assert_eq!(
+            manager.schedule_suppressed_until.get("sched-supp"),
+            Some(&future)
+        );
+
+        // 3. Pruning expired suppressions during evaluate_schedules_at must surface error.
+        let expired = *now_cell.lock().unwrap() - Duration::minutes(1);
+        manager
+            .schedule_suppressed_until
+            .insert("sched-supp".into(), expired);
+        let now_utc = *now_cell.lock().unwrap();
+        let now_local = now_utc.with_timezone(&chrono::Local);
+        let err = manager
+            .evaluate_schedules_at(&now_local, &now_utc)
+            .expect_err("expected pruning persistence error");
+        assert!(
+            err.to_string()
+                .contains("simulated suppression write failure"),
+            "{err}"
+        );
     }
 }
