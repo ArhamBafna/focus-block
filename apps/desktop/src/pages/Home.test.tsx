@@ -389,6 +389,38 @@ describe("Home stop challenge flow", () => {
     expect(stopSessionMock).not.toHaveBeenCalled();
   });
 
+  it("closes the challenge gate when the stop call fails after a verified pass", async () => {
+    const polls = queuePolls();
+    mintStopChallengeMock.mockResolvedValue({
+      challenge_id: "chg-stop-fail",
+      session_id: "session-1",
+      challenge_type: "typing",
+      minted_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+    });
+    verifyStopChallengeMock.mockResolvedValue({
+      token: "pass-stop-fail",
+      session_id: "session-1",
+      expires_at: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+    });
+    stopSessionMock.mockRejectedValue(new Error("Service refused the stop"));
+
+    render(<Home />);
+    polls[0].resolve(okActive("lockdown"));
+    await flush();
+
+    fireEvent.click(screen.getByRole("button", { name: /Stop Session/i }));
+    await flush();
+
+    const textarea = screen.getByPlaceholderText("Type the exact text above...");
+    fireEvent.change(textarea, { target: { value: TYPING_CHALLENGE_TEXT } });
+    fireEvent.click(screen.getByRole("button", { name: "End Session" }));
+    await flush();
+
+    expect(screen.queryByText("Stop Session Challenge")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Service refused the stop");
+  });
+
   it("surfaces service errors in the actionError banner", async () => {
     const polls = queuePolls();
     mintStopChallengeMock.mockRejectedValue(new Error("Service refused stop challenge"));

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChallengeProof, ipc, ServiceStatus, StopChallengeView } from "../lib/ipc";
+import { ChallengePassView, ChallengeProof, ipc, ServiceStatus, StopChallengeView } from "../lib/ipc";
 import { useSingleFlight } from "../lib/singleFlight";
 import { ChallengeGate } from "../components/ChallengeGate";
 import { Play } from "@phosphor-icons/react/Play";
@@ -431,15 +431,25 @@ export default function Home() {
           onSuccess={async (proof: ChallengeProof) => {
             setChallengeError(null);
             setActionError(null);
+            let pass: ChallengePassView;
             try {
-              const pass = await ipc.verifyStopChallenge(proof);
-              await ipc.stopSession({ token: pass.token, session_id: pass.session_id });
-              setPendingChallenge(null);
-              await fetchStatus();
+              pass = await ipc.verifyStopChallenge(proof);
             } catch (e) {
               const message = e instanceof Error ? e.message : String(e);
               setChallengeError(message);
               setActionError(message);
+              void fetchStatus();
+              return;
+            }
+            // The pass is already spent by the mint: close the gate before the
+            // stop call so a refusal cannot trap the user behind a challenge
+            // the service has already consumed.
+            setPendingChallenge(null);
+            try {
+              await ipc.stopSession({ token: pass.token, session_id: pass.session_id });
+              await fetchStatus();
+            } catch (e) {
+              setActionError(e instanceof Error ? e.message : String(e));
               void fetchStatus();
             }
           }}
