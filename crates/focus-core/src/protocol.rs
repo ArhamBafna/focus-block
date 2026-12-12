@@ -39,6 +39,57 @@ pub struct SessionStarted {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum StopChallengeType {
+    Countdown,
+    Typing,
+    Pattern,
+    Math,
+    Reflection,
+}
+
+fn default_countdown_duration_sec() -> Option<u32> {
+    Some(30)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopChallengeView {
+    pub challenge_id: String,
+    pub session_id: Uuid,
+    pub challenge_type: StopChallengeType,
+    pub minted_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    #[serde(default = "default_countdown_duration_sec")]
+    pub countdown_duration_sec: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MathChallengeOp {
+    Mul,
+    Sub,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MathChallengeAnswer {
+    pub a: i64,
+    pub b: i64,
+    pub op: MathChallengeOp,
+    pub answer: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ChallengeProof {
+    Countdown,
+    Typing { text: String },
+    Pattern { sequence: Vec<i64> },
+    Math { answers: Vec<MathChallengeAnswer> },
+    Reflection { text: String },
+    Bypass { clicks: i64 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TemporaryAllowUnit {
     Seconds,
     Minutes,
@@ -180,6 +231,10 @@ define_ipc_request! {
             #[serde(default)]
             pass: Option<ChallengePass>,
         },
+        MintStopChallenge,
+        VerifyStopChallenge {
+            proof: ChallengeProof,
+        },
         PrepareTemporaryAllow,
         AddTemporaryAllow {
             domain: String,
@@ -272,6 +327,8 @@ pub enum ResponseData {
     TemporaryAllow(TemporaryAllowRecord),
     TemporaryAllows(TemporaryAllowList),
     SessionStarted(SessionStarted),
+    StopChallenge(StopChallengeView),
+    ChallengePass(ChallengePassView),
     Id(i64),
 }
 
@@ -537,6 +594,19 @@ mod tests {
             duration_sec: 300,
             expires_at: chrono::Utc::now(),
         };
+        let stop_challenge = StopChallengeView {
+            challenge_id: "chg-1".into(),
+            session_id: Uuid::nil(),
+            challenge_type: StopChallengeType::Countdown,
+            minted_at: chrono::Utc::now(),
+            expires_at: chrono::Utc::now() + chrono::Duration::minutes(15),
+            countdown_duration_sec: Some(30),
+        };
+        let challenge_pass = ChallengePassView {
+            token: "verified-pass".into(),
+            session_id: Uuid::nil(),
+            expires_at: Some(chrono::Utc::now()),
+        };
         let cases: Vec<ResponseData> = vec![
             ResponseData::Schedules(ScheduleList {
                 schedules: vec![sched],
@@ -559,6 +629,8 @@ mod tests {
             ResponseData::Settings(AppSettings::default()),
             ResponseData::SessionStarted(started_with_pass),
             ResponseData::SessionStarted(started_without_pass),
+            ResponseData::StopChallenge(stop_challenge),
+            ResponseData::ChallengePass(challenge_pass),
             ResponseData::TemporaryAllowPrepared(prep),
             ResponseData::TemporaryAllow(temp_allow.clone()),
             ResponseData::TemporaryAllows(TemporaryAllowList {
@@ -585,6 +657,12 @@ mod tests {
                 (ResponseData::Settings(a), ResponseData::Settings(b)) => assert_eq!(a, b),
                 (ResponseData::Schedules(a), ResponseData::Schedules(b)) => assert_eq!(a, b),
                 (ResponseData::SessionStarted(a), ResponseData::SessionStarted(b)) => {
+                    assert_eq!(a, b)
+                }
+                (ResponseData::StopChallenge(a), ResponseData::StopChallenge(b)) => {
+                    assert_eq!(a, b)
+                }
+                (ResponseData::ChallengePass(a), ResponseData::ChallengePass(b)) => {
                     assert_eq!(a, b)
                 }
                 (

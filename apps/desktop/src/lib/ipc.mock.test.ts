@@ -98,4 +98,42 @@ describe("localStorage mock path", () => {
 
     expect(JSON.parse(storage.getItem("mock_active_session")!)).toBeNull();
   });
+
+  it("enforces stop challenge mint, verify, and single-use pass in the mock", async () => {
+    await expect(ipc.mintStopChallenge()).rejects.toMatchObject({
+      kind: "app",
+      message: "No active session.",
+    });
+
+    // Focus session defaults to challenge off -> mint refused, tokenless stop succeeds
+    await ipc.startSession("blocklist", 25);
+    await expect(ipc.mintStopChallenge()).rejects.toMatchObject({
+      kind: "app",
+      message: "No stop challenge is required for this session.",
+    });
+    await expect(ipc.stopSession()).resolves.toBeNull();
+
+    // Lockdown session defaults to challenge on -> tokenless stop refused
+    await ipc.startSession("lockdown", 25);
+    await expect(ipc.stopSession()).rejects.toMatchObject({
+      kind: "app",
+      message: "A valid stop challenge pass is required to end this session.",
+    });
+
+    const challenge = await ipc.mintStopChallenge();
+    expect(challenge.challenge_type).toBe("countdown");
+
+    await expect(ipc.verifyStopChallenge({ type: "countdown" })).rejects.toMatchObject({
+      kind: "app",
+      message: "Countdown challenge is not finished yet.",
+    });
+
+    // Bypass with 5 clicks works and mints a single-use pass
+    const pass = await ipc.verifyStopChallenge({ type: "bypass", clicks: 5 });
+    expect(pass.session_id).toBe(challenge.session_id);
+    await expect(ipc.stopSession({ token: pass.token, session_id: pass.session_id })).resolves.toBeNull();
+    await expect(ipc.stopSession({ token: pass.token, session_id: pass.session_id })).rejects.toMatchObject({
+      kind: "app",
+    });
+  });
 });

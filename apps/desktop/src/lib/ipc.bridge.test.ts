@@ -41,6 +41,8 @@ const everyCommand: [string, () => Promise<unknown>][] = [
   ["deletePreset", () => mod.deletePreset("p1")],
   ["startSession", () => mod.startSession("blocklist", 25)],
   ["stopSession", () => mod.stopSession()],
+  ["mintStopChallenge", () => mod.mintStopChallenge()],
+  ["verifyStopChallenge", () => mod.verifyStopChallenge({ type: "countdown" })],
   ["prepareTemporaryAllow", () => mod.prepareTemporaryAllow()],
   ["addTemporaryAllow", () => mod.addTemporaryAllow("docs.com", 5, "minutes", "docs", "att-1")],
   ["listTemporaryAllows", () => mod.listTemporaryAllows()],

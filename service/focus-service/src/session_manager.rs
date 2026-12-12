@@ -3,10 +3,10 @@ use crate::enforcement::Enforcement;
 use chrono::{DateTime, Duration, Utc};
 use focus_core::{
     normalize_domain_or_wildcard, ActiveSessionView, AppBlockTargetList, AppSettings,
-    BlockingPolicySnapshot, ChallengePass, ChallengePassView, IpcRequest, IpcResponse,
-    PolicyTemporaryAllow, ResponseData, Schedule, ScheduleList, ServiceHealth, ServiceStatus,
-    Session, SessionStarted, TemporaryAllowList, TemporaryAllowPrepareResult,
-    TemporaryAllowRecord, TemporaryAllowUnit,
+    BlockingPolicySnapshot, ChallengePass, ChallengePassView, ChallengeProof, IpcRequest,
+    IpcResponse, MathChallengeOp, PolicyTemporaryAllow, ResponseData, Schedule, ScheduleList,
+    ServiceHealth, ServiceStatus, Session, SessionStarted, StopChallengeType, StopChallengeView,
+    TemporaryAllowList, TemporaryAllowPrepareResult, TemporaryAllowRecord, TemporaryAllowUnit,
 };
 use focus_store::FocusStore;
 use std::path::PathBuf;
@@ -20,6 +20,9 @@ const TEMP_ALLOW_WAIT_STEP_SEC: u64 = 30;
 const TEMP_ALLOW_WAIT_CEILING_SEC: u64 = 150;
 const TEMP_ALLOW_ATTEMPT_TTL_SEC: i64 = 10 * 60;
 const ACTIVE_STOP_PASS_SETTING_KEY: &str = "active_stop_pass";
+const STOP_CHALLENGE_TTL_SEC: i64 = 15 * 60;
+const DEFAULT_COUNTDOWN_DURATION_SEC: u32 = 30;
+const TYPING_CHALLENGE_TEXT: &str = "I'm stopping this focus session early because I'm letting a quick urge get the better of me. I know I set up this block when I was thinking clearly, to help me get things done. By turning it off now, I'm choosing to waste my time on cheap distractions instead of doing the actual work I promised myself I would do. I know I'll regret this choice as soon as I close this screen, but I'm still doing it. I, now, therefore, succumb to my urge and let go of the countless opportunities that will occur if I resume this session.";
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct MintedStopPass {
@@ -28,6 +31,16 @@ struct MintedStopPass {
     expires_at: Option<DateTime<Utc>>,
     used: bool,
     required: bool,
+}
+
+#[derive(Debug, Clone)]
+struct PendingStopChallenge {
+    challenge_id: String,
+    session_id: Uuid,
+    challenge_type: StopChallengeType,
+    minted_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+    countdown_duration_sec: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -44,6 +57,7 @@ pub struct SessionManager {
     app_enforcer: Box<dyn Enforcement>,
     pub schedule_suppressed_until: std::collections::HashMap<String, DateTime<Utc>>,
     active_stop_pass: Option<MintedStopPass>,
+    pending_stop_challenge: Option<PendingStopChallenge>,
     pending_temp_allow: Option<PendingTempAllowAttempt>,
     clock: Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>,
 }
@@ -114,6 +128,7 @@ impl SessionManager {
             app_enforcer,
             schedule_suppressed_until,
             active_stop_pass: None,
+            pending_stop_challenge: None,
             pending_temp_allow: None,
             clock,
         };
@@ -348,6 +363,8 @@ impl SessionManager {
                 preset_id,
             } => self.start_session(mode, duration_minutes, preset_id),
             IpcRequest::StopSession { pass } => self.stop_session(pass),
+            IpcRequest::MintStopChallenge => self.mint_stop_challenge(),
+            IpcRequest::VerifyStopChallenge { proof } => self.verify_stop_challenge(proof),
             IpcRequest::PrepareTemporaryAllow => self.prepare_temporary_allow(),
             IpcRequest::AddTemporaryAllow {
                 domain,
@@ -513,6 +530,7 @@ impl SessionManager {
                     self.store.save_session(&old)?;
                     self.active_session = None;
                     self.clear_active_stop_pass();
+                    self.pending_stop_challenge = None;
                     self.pending_temp_allow = None;
                 }
 
@@ -544,6 +562,7 @@ impl SessionManager {
                 }
 
                 self.active_session = Some(session);
+                self.pending_stop_challenge = None;
                 self.pending_temp_allow = None;
                 tracing::info!("Activated scheduled session {}", schedule.id);
                 return Ok(());
@@ -714,6 +733,7 @@ impl SessionManager {
         }
 
         self.active_session = Some(session);
+        self.pending_stop_challenge = None;
         self.pending_temp_allow = None;
         IpcResponse::Ok {
             data: ResponseData::SessionStarted(SessionStarted { challenge_pass }),
@@ -770,6 +790,7 @@ impl SessionManager {
             Ok(()) => {
                 self.active_session = None;
                 self.clear_active_stop_pass();
+                self.pending_stop_challenge = None;
                 self.pending_temp_allow = None;
                 IpcResponse::Ok {
                     data: ResponseData::Unit(()),
@@ -795,6 +816,7 @@ impl SessionManager {
         self.store.save_session(&completed)?;
         self.active_session = None;
         self.clear_active_stop_pass();
+        self.pending_stop_challenge = None;
         self.pending_temp_allow = None;
         Ok(())
     }
@@ -880,6 +902,108 @@ impl SessionManager {
                     Ok(())
                 }
             }
+        }
+    }
+
+    fn mint_stop_challenge(&mut self) -> IpcResponse {
+        let Some(session) = self.active_session.clone() else {
+            self.pending_stop_challenge = None;
+            return IpcResponse::Err {
+                message: "No active session.".into(),
+            };
+        };
+
+        let setting_key = match session.mode {
+            focus_core::SessionMode::Lockdown => "stop_challenge_lockdown",
+            focus_core::SessionMode::Blocklist => "stop_challenge_focus",
+        };
+        let required = match self.store.get_setting_bool(setting_key) {
+            Ok(v) => v,
+            Err(error) => return store_error(error),
+        };
+        if !required {
+            return IpcResponse::Err {
+                message: "No stop challenge is required for this session.".into(),
+            };
+        }
+
+        let challenge_type = match (Uuid::new_v4().as_u128() % 5) as u8 {
+            0 => StopChallengeType::Countdown,
+            1 => StopChallengeType::Typing,
+            2 => StopChallengeType::Pattern,
+            3 => StopChallengeType::Math,
+            _ => StopChallengeType::Reflection,
+        };
+        let now = self.now_utc();
+        let countdown_duration_sec = if challenge_type == StopChallengeType::Countdown {
+            Some(DEFAULT_COUNTDOWN_DURATION_SEC)
+        } else {
+            None
+        };
+        let challenge = PendingStopChallenge {
+            challenge_id: Uuid::new_v4().to_string(),
+            session_id: session.id,
+            challenge_type,
+            minted_at: now,
+            expires_at: now + Duration::seconds(STOP_CHALLENGE_TTL_SEC),
+            countdown_duration_sec,
+        };
+        let view = StopChallengeView {
+            challenge_id: challenge.challenge_id.clone(),
+            session_id: challenge.session_id,
+            challenge_type: challenge.challenge_type,
+            minted_at: challenge.minted_at,
+            expires_at: challenge.expires_at,
+            countdown_duration_sec: challenge.countdown_duration_sec,
+        };
+        self.pending_stop_challenge = Some(challenge);
+        IpcResponse::Ok {
+            data: ResponseData::StopChallenge(view),
+        }
+    }
+
+    fn verify_stop_challenge(&mut self, proof: ChallengeProof) -> IpcResponse {
+        let Some(session) = self.active_session.clone() else {
+            self.pending_stop_challenge = None;
+            return IpcResponse::Err {
+                message: "No active session.".into(),
+            };
+        };
+
+        let Some(challenge) = self.pending_stop_challenge.clone() else {
+            return IpcResponse::Err {
+                message: "No pending stop challenge. Start the stop challenge first.".into(),
+            };
+        };
+        if challenge.session_id != session.id {
+            self.pending_stop_challenge = None;
+            return IpcResponse::Err {
+                message: "Stop challenge belongs to a different session.".into(),
+            };
+        }
+        let now = self.now_utc();
+        if now > challenge.expires_at {
+            self.pending_stop_challenge = None;
+            return IpcResponse::Err {
+                message: "Stop challenge expired. Please try again.".into(),
+            };
+        }
+
+        if let Err(message) = validate_challenge_proof(&challenge, &proof, now) {
+            return IpcResponse::Err { message };
+        }
+
+        match self.mint_stop_pass_for_session(&session) {
+            Ok(Some(pass)) => {
+                self.pending_stop_challenge = None;
+                IpcResponse::Ok {
+                    data: ResponseData::ChallengePass(pass),
+                }
+            }
+            Ok(None) => IpcResponse::Err {
+                message: "No stop challenge is required for this session.".into(),
+            },
+            Err(error) => store_error(error),
         }
     }
 
@@ -1108,6 +1232,7 @@ impl SessionManager {
             return store_error(error);
         }
         self.active_session = Some(session);
+        self.pending_stop_challenge = None;
         self.pending_temp_allow = None;
 
         IpcResponse::Ok {
@@ -1250,6 +1375,113 @@ impl SessionManager {
         self.active_session = Some(candidate_session);
         Ok(())
     }
+}
+
+fn validate_challenge_proof(
+    challenge: &PendingStopChallenge,
+    proof: &ChallengeProof,
+    now: DateTime<Utc>,
+) -> Result<(), String> {
+    if let ChallengeProof::Bypass { clicks } = proof {
+        if *clicks < 5 {
+            return Err("Challenge bypass requirements not met.".into());
+        }
+        return Ok(());
+    }
+
+    let proof_type = match proof {
+        ChallengeProof::Countdown => StopChallengeType::Countdown,
+        ChallengeProof::Typing { .. } => StopChallengeType::Typing,
+        ChallengeProof::Pattern { .. } => StopChallengeType::Pattern,
+        ChallengeProof::Math { .. } => StopChallengeType::Math,
+        ChallengeProof::Reflection { .. } => StopChallengeType::Reflection,
+        ChallengeProof::Bypass { .. } => unreachable!(),
+    };
+    if proof_type != challenge.challenge_type {
+        return Err("Challenge proof type does not match active challenge.".into());
+    }
+
+    match proof {
+        ChallengeProof::Countdown => {
+            let wait_sec = i64::from(
+                challenge
+                    .countdown_duration_sec
+                    .unwrap_or(DEFAULT_COUNTDOWN_DURATION_SEC),
+            );
+            if now < challenge.minted_at + Duration::seconds(wait_sec) {
+                return Err("Countdown challenge is not finished yet.".into());
+            }
+            Ok(())
+        }
+        ChallengeProof::Typing { text } => {
+            if text != TYPING_CHALLENGE_TEXT {
+                return Err("Typing challenge text does not match.".into());
+            }
+            Ok(())
+        }
+        ChallengeProof::Pattern { sequence } => {
+            let valid = sequence.len() == 10 && sequence.iter().all(|&n| (0..=8).contains(&n));
+            if !valid {
+                return Err("Pattern challenge is not completed.".into());
+            }
+            Ok(())
+        }
+        ChallengeProof::Math { answers } => {
+            let valid = answers.len() == 3
+                && answers.iter().all(|item| match item.op {
+                    MathChallengeOp::Mul => {
+                        (10..=99).contains(&item.a)
+                            && (2..=9).contains(&item.b)
+                            && item.answer == item.a * item.b
+                    }
+                    MathChallengeOp::Sub => {
+                        (100..=999).contains(&item.a)
+                            && (10..=99).contains(&item.b)
+                            && item.answer == item.a - item.b
+                    }
+                });
+            if !valid {
+                return Err("Math challenge answers are incorrect.".into());
+            }
+            Ok(())
+        }
+        ChallengeProof::Reflection { text } => {
+            if !is_valid_reflection_text(text) {
+                return Err("Reflection challenge requirements are not met.".into());
+            }
+            Ok(())
+        }
+        ChallengeProof::Bypass { .. } => unreachable!(),
+    }
+}
+
+fn is_valid_reflection_text(text: &str) -> bool {
+    let char_count = text.chars().count();
+    if !(80..=400).contains(&char_count) {
+        return false;
+    }
+
+    let mut prev: Option<char> = None;
+    let mut run = 0usize;
+    for ch in text.chars() {
+        if prev == Some(ch) {
+            run += 1;
+            if run >= 4 {
+                return false;
+            }
+        } else {
+            prev = Some(ch);
+            run = 1;
+        }
+    }
+
+    let lower = text.to_lowercase();
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    if words.len() < 15 {
+        return false;
+    }
+    let unique: std::collections::HashSet<&str> = words.iter().copied().collect();
+    unique.len() * 2 >= words.len()
 }
 
 fn compute_temporary_allow_wait_sec(used_count: u32) -> u64 {
@@ -3200,6 +3432,479 @@ mod tests {
 
         let stopped = manager.handle_request(IpcRequest::StopSession { pass });
         assert!(matches!(stopped, IpcResponse::Ok { .. }));
+    }
+
+    fn mint_stop_challenge(manager: &mut SessionManager) -> StopChallengeView {
+        match manager.handle_request(IpcRequest::MintStopChallenge) {
+            IpcResponse::Ok {
+                data: ResponseData::StopChallenge(view),
+            } => view,
+            other => panic!("expected StopChallenge, got {other:?}"),
+        }
+    }
+
+    fn mint_stop_challenge_of_type(
+        manager: &mut SessionManager,
+        challenge_type: StopChallengeType,
+    ) -> StopChallengeView {
+        let mut view = mint_stop_challenge(manager);
+        let pending = manager
+            .pending_stop_challenge
+            .as_mut()
+            .expect("pending challenge after mint");
+        pending.challenge_type = challenge_type;
+        pending.countdown_duration_sec = if challenge_type == StopChallengeType::Countdown {
+            Some(DEFAULT_COUNTDOWN_DURATION_SEC)
+        } else {
+            None
+        };
+        view.challenge_type = challenge_type;
+        view.countdown_duration_sec = pending.countdown_duration_sec;
+        view
+    }
+
+    #[test]
+    fn mint_stop_challenge_refused_without_session_or_when_mode_toggle_off() {
+        let db = TempDb::new();
+        let store = db.open();
+        let (fake, _log) = FakeEnforcer::new(EnforcementMode::KernelEvents);
+        let mut manager = SessionManager::with_enforcement(store, Box::new(fake)).expect("manager");
+
+        // No active session -> refused
+        match manager.handle_request(IpcRequest::MintStopChallenge) {
+            IpcResponse::Err { message } => assert_eq!(message, "No active session."),
+            other => panic!("expected Err, got {other:?}"),
+        }
+
+        // Focus mode default has stop_challenge_focus = false -> refused
+        let (_started, _pass) = start_with_pass(&mut manager, focus_core::SessionMode::Blocklist, 25);
+        match manager.handle_request(IpcRequest::MintStopChallenge) {
+            IpcResponse::Err { message } => {
+                assert_eq!(message, "No stop challenge is required for this session.");
+            }
+            other => panic!("expected Err, got {other:?}"),
+        }
+        assert!(matches!(
+            manager.handle_request(IpcRequest::StopSession { pass: None }),
+            IpcResponse::Ok { .. }
+        ));
+
+        // Lockdown mode with stop_challenge_lockdown = false -> refused
+        assert!(matches!(
+            manager.handle_request(IpcRequest::UpdateSettings {
+                os_allowlist_enabled: true,
+                stop_challenge_lockdown: false,
+                stop_challenge_focus: false,
+            }),
+            IpcResponse::Ok { .. }
+        ));
+        let (_started2, _pass2) =
+            start_with_pass(&mut manager, focus_core::SessionMode::Lockdown, 25);
+        match manager.handle_request(IpcRequest::MintStopChallenge) {
+            IpcResponse::Err { message } => {
+                assert_eq!(message, "No stop challenge is required for this session.");
+            }
+            other => panic!("expected Err, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn mint_stop_challenge_replaces_previous_and_sets_15_minute_ttl() {
+        let db = TempDb::new();
+        let store = db.open();
+        let (fake, _log) = FakeEnforcer::new(EnforcementMode::KernelEvents);
+        let (now_cell, clock) = fake_clock(Utc::now());
+        let mut manager =
+            SessionManager::with_enforcement_and_clock(store, Box::new(fake), clock)
+                .expect("manager");
+
+        let (started, _pass) = start_with_pass(&mut manager, focus_core::SessionMode::Lockdown, 25);
+        let first = mint_stop_challenge(&mut manager);
+        assert_eq!(first.session_id, started.id);
+        assert_eq!(first.expires_at - first.minted_at, Duration::minutes(15));
+
+        *now_cell.lock().unwrap() += Duration::seconds(5);
+        let second = mint_stop_challenge(&mut manager);
+        assert_ne!(first.challenge_id, second.challenge_id);
+        assert_eq!(second.session_id, started.id);
+    }
+
+    #[test]
+    fn verify_stop_challenge_validates_all_proof_types_and_issues_single_use_pass() {
+        use focus_core::MathChallengeAnswer;
+
+        let db = TempDb::new();
+        let store = db.open();
+        let (fake, _log) = FakeEnforcer::new(EnforcementMode::KernelEvents);
+        let (now_cell, clock) = fake_clock(Utc::now());
+        let mut manager =
+            SessionManager::with_enforcement_and_clock(store, Box::new(fake), clock)
+                .expect("manager");
+
+        // 1. Countdown: rejects before expiry, leaves challenge pending, accepts after 30s
+        let (s1, _p1) = start_with_pass(&mut manager, focus_core::SessionMode::Lockdown, 60);
+        mint_stop_challenge_of_type(&mut manager, StopChallengeType::Countdown);
+
+        // Wrong proof type leaves pending challenge intact
+        assert!(matches!(
+            manager.handle_request(IpcRequest::VerifyStopChallenge {
+                proof: ChallengeProof::Typing {
+                    text: TYPING_CHALLENGE_TEXT.into(),
+                },
+            }),
+            IpcResponse::Err { .. }
+        ));
+        assert!(manager.pending_stop_challenge.is_some());
+
+        *now_cell.lock().unwrap() += Duration::seconds(29);
+        assert!(matches!(
+            manager.handle_request(IpcRequest::VerifyStopChallenge {
+                proof: ChallengeProof::Countdown,
+            }),
+            IpcResponse::Err { .. }
+        ));
+        assert!(manager.pending_stop_challenge.is_some());
+
+        *now_cell.lock().unwrap() += Duration::seconds(1);
+        let pass1 = match manager.handle_request(IpcRequest::VerifyStopChallenge {
+            proof: ChallengeProof::Countdown,
+        }) {
+            IpcResponse::Ok {
+                data: ResponseData::ChallengePass(pass),
+            } => pass,
+            other => panic!("expected ChallengePass, got {other:?}"),
+        };
+        assert_eq!(pass1.session_id, s1.id);
+        assert!(manager.pending_stop_challenge.is_none());
+
+        // Returned pass stops the session exactly once
+        let stop_pass = ChallengePass::from(pass1);
+        assert!(matches!(
+            manager.handle_request(IpcRequest::StopSession {
+                pass: Some(stop_pass.clone()),
+            }),
+            IpcResponse::Ok { .. }
+        ));
+        assert!(matches!(
+            manager.handle_request(IpcRequest::StopSession {
+                pass: Some(stop_pass),
+            }),
+            IpcResponse::Err { .. }
+        ));
+
+        // 2. Typing
+        let (_s2, _p2) = start_with_pass(&mut manager, focus_core::SessionMode::Lockdown, 60);
+        mint_stop_challenge_of_type(&mut manager, StopChallengeType::Typing);
+        assert!(matches!(
+            manager.handle_request(IpcRequest::VerifyStopChallenge {
+                proof: ChallengeProof::Typing {
+                    text: "wrong text".into(),
+                },
+            }),
+            IpcResponse::Err { .. }
+        ));
+        let pass2 = match manager.handle_request(IpcRequest::VerifyStopChallenge {
+            proof: ChallengeProof::Typing {
+                text: TYPING_CHALLENGE_TEXT.into(),
+            },
+        }) {
+            IpcResponse::Ok {
+                data: ResponseData::ChallengePass(pass),
+            } => pass,
+            other => panic!("expected ChallengePass, got {other:?}"),
+        };
+        assert!(matches!(
+            manager.handle_request(IpcRequest::StopSession {
+                pass: Some(pass2.into()),
+            }),
+            IpcResponse::Ok { .. }
+        ));
+
+        // 3. Pattern
+        let (_s3, _p3) = start_with_pass(&mut manager, focus_core::SessionMode::Lockdown, 60);
+        mint_stop_challenge_of_type(&mut manager, StopChallengeType::Pattern);
+        assert!(matches!(
+            manager.handle_request(IpcRequest::VerifyStopChallenge {
+                proof: ChallengeProof::Pattern {
+                    sequence: vec![0, 1, 2],
+                },
+            }),
+            IpcResponse::Err { .. }
+        ));
+        assert!(matches!(
+            manager.handle_request(IpcRequest::VerifyStopChallenge {
+                proof: ChallengeProof::Pattern {
+                    sequence: vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+                },
+            }),
+            IpcResponse::Err { .. }
+        ));
+        let pass3 = match manager.handle_request(IpcRequest::VerifyStopChallenge {
+            proof: ChallengeProof::Pattern {
+                sequence: vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 0],
+            },
+        }) {
+            IpcResponse::Ok {
+                data: ResponseData::ChallengePass(pass),
+            } => pass,
+            other => panic!("expected ChallengePass, got {other:?}"),
+        };
+        assert!(matches!(
+            manager.handle_request(IpcRequest::StopSession {
+                pass: Some(pass3.into()),
+            }),
+            IpcResponse::Ok { .. }
+        ));
+
+        // 4. Math
+        let (_s4, _p4) = start_with_pass(&mut manager, focus_core::SessionMode::Lockdown, 60);
+        mint_stop_challenge_of_type(&mut manager, StopChallengeType::Math);
+        // Out-of-range mul operand rejected
+        assert!(matches!(
+            manager.handle_request(IpcRequest::VerifyStopChallenge {
+                proof: ChallengeProof::Math {
+                    answers: vec![
+                        MathChallengeAnswer {
+                            a: 5,
+                            b: 2,
+                            op: MathChallengeOp::Mul,
+                            answer: 10,
+                        },
+                        MathChallengeAnswer {
+                            a: 120,
+                            b: 20,
+                            op: MathChallengeOp::Sub,
+                            answer: 100,
+                        },
+                        MathChallengeAnswer {
+                            a: 12,
+                            b: 3,
+                            op: MathChallengeOp::Mul,
+                            answer: 36,
+                        },
+                    ],
+                },
+            }),
+            IpcResponse::Err { .. }
+        ));
+        // Wrong arithmetic answer rejected
+        assert!(matches!(
+            manager.handle_request(IpcRequest::VerifyStopChallenge {
+                proof: ChallengeProof::Math {
+                    answers: vec![
+                        MathChallengeAnswer {
+                            a: 12,
+                            b: 3,
+                            op: MathChallengeOp::Mul,
+                            answer: 35,
+                        },
+                        MathChallengeAnswer {
+                            a: 120,
+                            b: 20,
+                            op: MathChallengeOp::Sub,
+                            answer: 100,
+                        },
+                        MathChallengeAnswer {
+                            a: 15,
+                            b: 4,
+                            op: MathChallengeOp::Mul,
+                            answer: 60,
+                        },
+                    ],
+                },
+            }),
+            IpcResponse::Err { .. }
+        ));
+        let pass4 = match manager.handle_request(IpcRequest::VerifyStopChallenge {
+            proof: ChallengeProof::Math {
+                answers: vec![
+                    MathChallengeAnswer {
+                        a: 12,
+                        b: 3,
+                        op: MathChallengeOp::Mul,
+                        answer: 36,
+                    },
+                    MathChallengeAnswer {
+                        a: 120,
+                        b: 20,
+                        op: MathChallengeOp::Sub,
+                        answer: 100,
+                    },
+                    MathChallengeAnswer {
+                        a: 15,
+                        b: 4,
+                        op: MathChallengeOp::Mul,
+                        answer: 60,
+                    },
+                ],
+            },
+        }) {
+            IpcResponse::Ok {
+                data: ResponseData::ChallengePass(pass),
+            } => pass,
+            other => panic!("expected ChallengePass, got {other:?}"),
+        };
+        assert!(matches!(
+            manager.handle_request(IpcRequest::StopSession {
+                pass: Some(pass4.into()),
+            }),
+            IpcResponse::Ok { .. }
+        ));
+
+        // 5. Reflection
+        let (_s5, _p5) = start_with_pass(&mut manager, focus_core::SessionMode::Lockdown, 60);
+        mint_stop_challenge_of_type(&mut manager, StopChallengeType::Reflection);
+        assert!(matches!(
+            manager.handle_request(IpcRequest::VerifyStopChallenge {
+                proof: ChallengeProof::Reflection {
+                    text: "too short".into(),
+                },
+            }),
+            IpcResponse::Err { .. }
+        ));
+        assert!(matches!(
+            manager.handle_request(IpcRequest::VerifyStopChallenge {
+                proof: ChallengeProof::Reflection {
+                    text: "word ".repeat(20),
+                },
+            }),
+            IpcResponse::Err { .. }
+        ));
+        assert!(matches!(
+            manager.handle_request(IpcRequest::VerifyStopChallenge {
+                proof: ChallengeProof::Reflection {
+                    text: "I need to check something very important right now because my team is waiting on a production release update aaaand more words here.".into(),
+                },
+            }),
+            IpcResponse::Err { .. }
+        ));
+        let pass5 = match manager.handle_request(IpcRequest::VerifyStopChallenge {
+            proof: ChallengeProof::Reflection {
+                text: "I need to finish an urgent deployment checklist with my team right now and review the incoming test results carefully.".into(),
+            },
+        }) {
+            IpcResponse::Ok {
+                data: ResponseData::ChallengePass(pass),
+            } => pass,
+            other => panic!("expected ChallengePass, got {other:?}"),
+        };
+        assert!(matches!(
+            manager.handle_request(IpcRequest::StopSession {
+                pass: Some(pass5.into()),
+            }),
+            IpcResponse::Ok { .. }
+        ));
+
+        // 6. Bypass requires 5 clicks
+        let (_s6, _p6) = start_with_pass(&mut manager, focus_core::SessionMode::Lockdown, 60);
+        mint_stop_challenge_of_type(&mut manager, StopChallengeType::Countdown);
+        assert!(matches!(
+            manager.handle_request(IpcRequest::VerifyStopChallenge {
+                proof: ChallengeProof::Bypass { clicks: 4 },
+            }),
+            IpcResponse::Err { .. }
+        ));
+        assert!(manager.pending_stop_challenge.is_some());
+        let pass6 = match manager.handle_request(IpcRequest::VerifyStopChallenge {
+            proof: ChallengeProof::Bypass { clicks: 5 },
+        }) {
+            IpcResponse::Ok {
+                data: ResponseData::ChallengePass(pass),
+            } => pass,
+            other => panic!("expected ChallengePass, got {other:?}"),
+        };
+        assert!(matches!(
+            manager.handle_request(IpcRequest::StopSession {
+                pass: Some(pass6.into()),
+            }),
+            IpcResponse::Ok { .. }
+        ));
+    }
+
+    #[test]
+    fn verify_stop_challenge_refuses_expired_challenge_and_clears_on_lifecycle_transitions() {
+        let db = TempDb::new();
+        let store = db.open();
+        let (fake, _log) = FakeEnforcer::new(EnforcementMode::KernelEvents);
+        let (now_cell, clock) = fake_clock(Utc::now());
+        let mut manager = SessionManager::with_enforcement_and_clock(
+            store,
+            Box::new(fake),
+            clock.clone(),
+        )
+        .expect("manager");
+
+        let (_s1, p1) = start_with_pass(&mut manager, focus_core::SessionMode::Lockdown, 30);
+        mint_stop_challenge_of_type(&mut manager, StopChallengeType::Typing);
+
+        // Expire after 15 minutes
+        *now_cell.lock().unwrap() += Duration::minutes(15) + Duration::seconds(1);
+        match manager.handle_request(IpcRequest::VerifyStopChallenge {
+            proof: ChallengeProof::Typing {
+                text: TYPING_CHALLENGE_TEXT.into(),
+            },
+        }) {
+            IpcResponse::Err { message } => assert!(message.contains("expired"), "{message}"),
+            other => panic!("expected expiry error, got {other:?}"),
+        }
+        assert!(manager.pending_stop_challenge.is_none());
+
+        // Mint again, then stop session -> pending challenge cleared
+        mint_stop_challenge_of_type(&mut manager, StopChallengeType::Typing);
+        assert!(manager.pending_stop_challenge.is_some());
+        assert!(matches!(
+            manager.handle_request(IpcRequest::StopSession { pass: p1 }),
+            IpcResponse::Ok { .. }
+        ));
+        assert!(manager.pending_stop_challenge.is_none());
+
+        // Mint on next session, then expire session via tick -> pending challenge cleared
+        let (_s2, _p2) = start_with_pass(&mut manager, focus_core::SessionMode::Lockdown, 5);
+        mint_stop_challenge_of_type(&mut manager, StopChallengeType::Typing);
+        assert!(manager.pending_stop_challenge.is_some());
+        *now_cell.lock().unwrap() += Duration::minutes(6);
+        runtime_block_on(manager.tick()).expect("expiry tick");
+        assert!(manager.active_session.is_none());
+        assert!(manager.pending_stop_challenge.is_none());
+
+        // Mint on session, then restart manager -> pending challenge cleared (memory-only)
+        let (_s3, p3) = start_with_pass(&mut manager, focus_core::SessionMode::Lockdown, 30);
+        mint_stop_challenge_of_type(&mut manager, StopChallengeType::Typing);
+        let store2 = db.open();
+        let (fake2, _log2) = FakeEnforcer::new(EnforcementMode::KernelEvents);
+        let mut manager2 =
+            SessionManager::with_enforcement_and_clock(store2, Box::new(fake2), clock.clone())
+                .expect("restarted manager");
+        assert!(manager2.pending_stop_challenge.is_none());
+        match manager2.handle_request(IpcRequest::VerifyStopChallenge {
+            proof: ChallengeProof::Typing {
+                text: TYPING_CHALLENGE_TEXT.into(),
+            },
+        }) {
+            IpcResponse::Err { message } => assert!(message.contains("No pending"), "{message}"),
+            other => panic!("expected missing challenge error after restart, got {other:?}"),
+        }
+
+        // Schedule takeover clears pending challenge
+        mint_stop_challenge_of_type(&mut manager2, StopChallengeType::Typing);
+        assert!(manager2.pending_stop_challenge.is_some());
+        let now_local = (*now_cell.lock().unwrap()).with_timezone(&chrono::Local);
+        use chrono::Datelike;
+        let dow = now_local.weekday().num_days_from_sunday() as u8;
+        let sched = Schedule {
+            id: "sched-takeover".into(),
+            start_time: "00:00".into(),
+            end_time: "23:59".into(),
+            mode: focus_core::SessionMode::Lockdown,
+            days_of_week: vec![dow],
+            ends_on: None,
+        };
+        manager2.store.create_schedule(&sched).expect("seed schedule");
+        manager2
+            .evaluate_schedules_at(&now_local, &now_cell.lock().unwrap())
+            .expect("evaluate schedules");
+        assert!(manager2.pending_stop_challenge.is_none());
+        let _ = p3;
     }
 
     fn runtime_block_on<F: std::future::Future>(future: F) -> F::Output {

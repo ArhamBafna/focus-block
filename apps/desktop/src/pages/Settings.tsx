@@ -1,11 +1,24 @@
 import { useState, useEffect } from "react";
 import { ipc, AppSettings, ExtensionBridgeStatus } from "../lib/ipc";
 
-function Toggle({ checked, onChange }: { checked: boolean; onChange: () => void }) {
+function Toggle({
+  checked,
+  onChange,
+  ariaLabel,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: () => void;
+  ariaLabel?: string;
+  disabled?: boolean;
+}) {
   return (
     <button
+      type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={ariaLabel}
+      disabled={disabled}
       onClick={onChange}
       style={{
         position: "relative",
@@ -16,7 +29,8 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: () => void 
         borderRadius: "100px",
         background: checked ? "var(--color-fathom)" : "var(--color-neutral-200)",
         border: "none",
-        cursor: "pointer",
+        cursor: disabled ? "not-allowed" : "pointer",
+        opacity: disabled ? 0.6 : 1,
         padding: 0,
         flexShrink: 0,
         transition: "background 0.2s ease",
@@ -125,14 +139,14 @@ export default function Settings() {
     };
   }, []);
 
-  const toggleOsAllowlist = async () => {
+  const toggleSetting = async (key: keyof AppSettings) => {
     if (!settings || saving) return;
-    const newVal = !settings.os_allowlist_enabled;
+    const updated: AppSettings = { ...settings, [key]: !settings[key] };
     setSaving(true);
     setSaveError(null);
     try {
-      await ipc.updateSettings({ ...settings, os_allowlist_enabled: newVal });
-      setSettings({ ...settings, os_allowlist_enabled: newVal });
+      await ipc.updateSettings(updated);
+      setSettings(updated);
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : "Could not save setting.");
     } finally {
@@ -193,7 +207,33 @@ export default function Settings() {
             control={
               <Toggle
                 checked={settings.os_allowlist_enabled}
-                onChange={toggleOsAllowlist}
+                ariaLabel="OS Essentials Allowlist"
+                disabled={saving}
+                onChange={() => void toggleSetting("os_allowlist_enabled")}
+              />
+            }
+          />
+          <SettingRow
+            title="Require stop challenge in Lockdown"
+            description="Require a stop challenge before ending a Lockdown session early."
+            control={
+              <Toggle
+                checked={settings.stop_challenge_lockdown}
+                ariaLabel="Require stop challenge in Lockdown"
+                disabled={saving}
+                onChange={() => void toggleSetting("stop_challenge_lockdown")}
+              />
+            }
+          />
+          <SettingRow
+            title="Require stop challenge in Focus"
+            description="Require a stop challenge before ending a Focus session early."
+            control={
+              <Toggle
+                checked={settings.stop_challenge_focus}
+                ariaLabel="Require stop challenge in Focus"
+                disabled={saving}
+                onChange={() => void toggleSetting("stop_challenge_focus")}
               />
             }
           />

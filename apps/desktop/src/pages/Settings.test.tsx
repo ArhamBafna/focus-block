@@ -18,6 +18,7 @@ vi.mock("../lib/ipc", () => ({
 import { ipc } from "../lib/ipc";
 
 const getSettingsMock = vi.mocked(ipc.getSettings);
+const updateSettingsMock = vi.mocked(ipc.updateSettings);
 const checkExtensionBridgeMock = vi.mocked(ipc.checkExtensionBridge);
 const repairExtensionBridgeMock = vi.mocked(ipc.repairExtensionBridge);
 
@@ -31,6 +32,7 @@ describe("Desktop Settings page", () => {
       stop_challenge_lockdown: true,
       stop_challenge_focus: false,
     });
+    updateSettingsMock.mockResolvedValue(null);
     checkExtensionBridgeMock.mockResolvedValue({
       linked: true,
       manifest_path: "C:\\path\\com.focusblock.bridge.json",
@@ -113,5 +115,61 @@ describe("Desktop Settings page", () => {
       expect(screen.getByText("Extension not linked")).toBeTruthy();
       expect(screen.getByText("Repair")).toBeTruthy();
     });
+  });
+
+  it("renders both stop challenge toggles from getSettings and persists full settings on toggle", async () => {
+    render(<Settings />);
+
+    const lockdownSwitch = await screen.findByRole("switch", {
+      name: "Require stop challenge in Lockdown",
+    });
+    const focusSwitch = screen.getByRole("switch", {
+      name: "Require stop challenge in Focus",
+    });
+
+    expect(lockdownSwitch.getAttribute("aria-checked")).toBe("true");
+    expect(focusSwitch.getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(lockdownSwitch);
+    await waitFor(() => {
+      expect(updateSettingsMock).toHaveBeenCalledWith({
+        os_allowlist_enabled: true,
+        stop_challenge_lockdown: false,
+        stop_challenge_focus: false,
+      });
+      expect(lockdownSwitch.getAttribute("aria-checked")).toBe("false");
+    });
+
+    fireEvent.click(focusSwitch);
+    await waitFor(() => {
+      expect(updateSettingsMock).toHaveBeenCalledWith({
+        os_allowlist_enabled: true,
+        stop_challenge_lockdown: false,
+        stop_challenge_focus: true,
+      });
+      expect(focusSwitch.getAttribute("aria-checked")).toBe("true");
+    });
+  });
+
+  it("shows service refusal message and keeps toggle state when mid-session save fails", async () => {
+    updateSettingsMock.mockRejectedValueOnce(
+      new Error("Cannot change stop challenge settings while a focus session is active. Stop the session first.")
+    );
+
+    render(<Settings />);
+
+    const lockdownSwitch = await screen.findByRole("switch", {
+      name: "Require stop challenge in Lockdown",
+    });
+    expect(lockdownSwitch.getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(lockdownSwitch);
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Cannot change stop challenge settings while a focus session is active"
+      );
+    });
+    expect(lockdownSwitch.getAttribute("aria-checked")).toBe("true");
   });
 });

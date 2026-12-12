@@ -95,6 +95,32 @@ export interface SessionStarted {
   challenge_pass: ChallengePassView | null;
 }
 
+export type StopChallengeType = "countdown" | "typing" | "pattern" | "math" | "reflection";
+
+export interface StopChallengeView {
+  challenge_id: string;
+  session_id: string;
+  challenge_type: StopChallengeType;
+  minted_at: string;
+  expires_at: string;
+  countdown_duration_sec?: number | null;
+}
+
+export interface MathChallengeAnswer {
+  a: number;
+  b: number;
+  op: "mul" | "sub";
+  answer: number;
+}
+
+export type ChallengeProof =
+  | { type: "countdown" }
+  | { type: "typing"; text: string }
+  | { type: "pattern"; sequence: number[] }
+  | { type: "math"; answers: MathChallengeAnswer[] }
+  | { type: "reflection"; text: string }
+  | { type: "bypass"; clicks: number };
+
 export type TemporaryAllowUnit = "seconds" | "minutes" | "hours";
 
 export interface TemporaryAllowPrepareResult {
@@ -287,6 +313,8 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
           activeSession.status = "completed";
           activeSession.ended_at = new Date().toISOString();
           setStorage("active_session", null);
+          setStorage("pending_stop_challenge", null);
+          setStorage("active_stop_pass", null);
           const history = getStorage<Session[]>("history", []);
           history.unshift(activeSession);
           setStorage("history", history);
@@ -425,20 +453,180 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
         whitelist_snapshot: whitelist,
       };
       setStorage("active_session", newSession);
+      setStorage("pending_stop_challenge", null);
+      setStorage("active_stop_pass", null);
       return { challenge_pass: null } as unknown as T;
     }
 
     case "StopSession": {
       const activeSession = getStorage<Session | null>("active_session", null);
-      if (activeSession) {
-        activeSession.status = "stopped";
-        activeSession.ended_at = new Date().toISOString();
-        setStorage("active_session", null);
-        const history = getStorage<Session[]>("history", []);
-        history.unshift(activeSession);
-        setStorage("history", history);
+      const pass = data?.pass as ChallengePass | undefined;
+      if (!activeSession || activeSession.status !== "active") {
+        if (pass) {
+          throw new Error("No active session; stop challenge pass is invalid or already used.");
+        }
+        return null as unknown as T;
       }
+
+      const settings = getStorage<AppSettings>("settings", {
+        os_allowlist_enabled: false,
+        stop_challenge_lockdown: true,
+        stop_challenge_focus: false,
+      });
+      const required =
+        activeSession.mode === "lockdown"
+          ? settings.stop_challenge_lockdown
+          : settings.stop_challenge_focus;
+
+      if (required) {
+        const storedPass = getStorage<ChallengePassView | null>("active_stop_pass", null);
+        const valid =
+          Boolean(pass) &&
+          Boolean(storedPass) &&
+          pass!.session_id === activeSession.id &&
+          storedPass!.session_id === activeSession.id &&
+          pass!.token.length > 0 &&
+          pass!.token === storedPass!.token;
+        if (!valid) {
+          throw new Error("A valid stop challenge pass is required to end this session.");
+        }
+      }
+
+      activeSession.status = "stopped";
+      activeSession.ended_at = new Date().toISOString();
+      setStorage("active_session", null);
+      setStorage("pending_stop_challenge", null);
+      setStorage("active_stop_pass", null);
+      const history = getStorage<Session[]>("history", []);
+      history.unshift(activeSession);
+      setStorage("history", history);
       return null as unknown as T;
+    }
+
+    case "MintStopChallenge": {
+      const activeSession = getStorage<Session | null>("active_session", null);
+      if (!activeSession || activeSession.status !== "active") {
+        throw new Error("No active session.");
+      }
+      const settings = getStorage<AppSettings>("settings", {
+        os_allowlist_enabled: false,
+        stop_challenge_lockdown: true,
+        stop_challenge_focus: false,
+      });
+      const required =
+        activeSession.mode === "lockdown"
+          ? settings.stop_challenge_lockdown
+          : settings.stop_challenge_focus;
+      if (!required) {
+        throw new Error("No stop challenge is required for this session.");
+      }
+      const now = Date.now();
+      const challenge: StopChallengeView = {
+        challenge_id: `mock-challenge-${now}-${Math.random().toString(36).slice(2, 8)}`,
+        session_id: activeSession.id,
+        challenge_type: "countdown",
+        minted_at: new Date(now).toISOString(),
+        expires_at: new Date(now + 15 * 60 * 1000).toISOString(),
+        countdown_duration_sec: 30,
+      };
+      setStorage("pending_stop_challenge", challenge);
+      return challenge as unknown as T;
+    }
+
+    case "VerifyStopChallenge": {
+      const activeSession = getStorage<Session | null>("active_session", null);
+      if (!activeSession || activeSession.status !== "active") {
+        setStorage("pending_stop_challenge", null);
+        throw new Error("No active session.");
+      }
+      const challenge = getStorage<StopChallengeView | null>("pending_stop_challenge", null);
+      if (!challenge) {
+        throw new Error("No pending stop challenge. Start the stop challenge first.");
+      }
+      if (challenge.session_id !== activeSession.id) {
+        setStorage("pending_stop_challenge", null);
+        throw new Error("Stop challenge belongs to a different session.");
+      }
+      const now = Date.now();
+      if (now > Date.parse(challenge.expires_at)) {
+        setStorage("pending_stop_challenge", null);
+        throw new Error("Stop challenge expired. Please try again.");
+      }
+
+      const proof = data?.proof as ChallengeProof | undefined;
+      if (!proof || typeof proof !== "object") {
+        throw new Error("Challenge completion proof is required.");
+      }
+      if (proof.type === "bypass") {
+        if (typeof proof.clicks !== "number" || proof.clicks < 5) {
+          throw new Error("Challenge bypass requirements not met.");
+        }
+      } else {
+        if (proof.type !== challenge.challenge_type) {
+          throw new Error("Challenge proof type does not match active challenge.");
+        }
+        switch (proof.type) {
+          case "countdown": {
+            const waitMs = (challenge.countdown_duration_sec ?? 30) * 1000;
+            if (now < Date.parse(challenge.minted_at) + waitMs) {
+              throw new Error("Countdown challenge is not finished yet.");
+            }
+            break;
+          }
+          case "typing": {
+            if (typeof proof.text !== "string" || proof.text.length === 0) {
+              throw new Error("Typing challenge text does not match.");
+            }
+            break;
+          }
+          case "pattern": {
+            const valid =
+              Array.isArray(proof.sequence) &&
+              proof.sequence.length === 10 &&
+              proof.sequence.every((n) => Number.isInteger(n) && n >= 0 && n <= 8);
+            if (!valid) {
+              throw new Error("Pattern challenge is not completed.");
+            }
+            break;
+          }
+          case "math": {
+            const valid =
+              Array.isArray(proof.answers) &&
+              proof.answers.length === 3 &&
+              proof.answers.every(
+                (item) =>
+                  item &&
+                  Number.isInteger(item.a) &&
+                  Number.isInteger(item.b) &&
+                  Number.isInteger(item.answer) &&
+                  (item.op === "mul"
+                    ? item.answer === item.a * item.b
+                    : item.op === "sub"
+                      ? item.answer === item.a - item.b
+                      : false)
+              );
+            if (!valid) {
+              throw new Error("Math challenge answers are incorrect.");
+            }
+            break;
+          }
+          case "reflection": {
+            if (typeof proof.text !== "string" || proof.text.length < 80 || proof.text.length > 400) {
+              throw new Error("Reflection challenge requirements are not met.");
+            }
+            break;
+          }
+        }
+      }
+
+      setStorage("pending_stop_challenge", null);
+      const pass: ChallengePassView = {
+        token: `mock-pass-${now}-${Math.random().toString(36).slice(2, 10)}`,
+        session_id: activeSession.id,
+        expires_at: new Date(now + 5 * 60 * 1000).toISOString(),
+      };
+      setStorage("active_stop_pass", pass);
+      return pass as unknown as T;
     }
 
     case "ListHistory": {
@@ -464,6 +652,25 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
         stop_challenge_lockdown: true,
         stop_challenge_focus: false,
       });
+      const activeSession = getStorage<Session | null>("active_session", null);
+      if (activeSession && activeSession.status === "active") {
+        const nextLockdown =
+          typeof data.stop_challenge_lockdown === "boolean"
+            ? data.stop_challenge_lockdown
+            : settings.stop_challenge_lockdown;
+        const nextFocus =
+          typeof data.stop_challenge_focus === "boolean"
+            ? data.stop_challenge_focus
+            : settings.stop_challenge_focus;
+        if (
+          nextLockdown !== settings.stop_challenge_lockdown ||
+          nextFocus !== settings.stop_challenge_focus
+        ) {
+          throw new Error(
+            "Cannot change stop challenge settings while a focus session is active. Stop the session first."
+          );
+        }
+      }
       settings.os_allowlist_enabled = data.os_allowlist_enabled;
       if (typeof data.stop_challenge_lockdown === "boolean") {
         settings.stop_challenge_lockdown = data.stop_challenge_lockdown;
@@ -643,6 +850,9 @@ export const ipc = {
     request<SessionStarted>("StartSession", { mode, duration_minutes, preset_id }).then(unwrap),
   stopSession: (pass?: ChallengePass | null) =>
     request<null>("StopSession", pass ? { pass } : {}).then(unwrap),
+  mintStopChallenge: () => request<StopChallengeView>("MintStopChallenge").then(unwrap),
+  verifyStopChallenge: (proof: ChallengeProof) =>
+    request<ChallengePassView>("VerifyStopChallenge", { proof }).then(unwrap),
   prepareTemporaryAllow: () =>
     request<TemporaryAllowPrepareResult>("PrepareTemporaryAllow").then(unwrap),
   addTemporaryAllow: (

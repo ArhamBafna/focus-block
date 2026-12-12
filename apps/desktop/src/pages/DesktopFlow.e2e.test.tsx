@@ -25,6 +25,9 @@ vi.mock("../lib/ipc", async (importOriginal) => {
       addAppBlockTarget: vi.fn(),
       startSession: vi.fn(),
       stopSession: vi.fn(),
+      getSettings: vi.fn(),
+      mintStopChallenge: vi.fn(),
+      verifyStopChallenge: vi.fn(),
       listHistory: vi.fn(),
       listBlocklist: vi.fn(),
       listWhitelist: vi.fn(),
@@ -48,6 +51,7 @@ const listAppBlockTargets = vi.mocked(ipc.listAppBlockTargets);
 const addAppBlockTarget = vi.mocked(ipc.addAppBlockTarget);
 const startSession = vi.mocked(ipc.startSession);
 const stopSession = vi.mocked(ipc.stopSession);
+const getSettings = vi.mocked(ipc.getSettings);
 const listHistory = vi.mocked(ipc.listHistory);
 const listBlocklist = vi.mocked(ipc.listBlocklist);
 const listWhitelist = vi.mocked(ipc.listWhitelist);
@@ -63,6 +67,11 @@ beforeEach(() => {
     data: { health: { running: true, version: "0.1.0" }, active_session: null },
   });
   listAppBlockTargets.mockResolvedValue({ targets: [] });
+  getSettings.mockResolvedValue({
+    os_allowlist_enabled: true,
+    stop_challenge_lockdown: true,
+    stop_challenge_focus: false,
+  });
   listHistory.mockResolvedValue([]);
   listBlocklist.mockResolvedValue([]);
   listWhitelist.mockResolvedValue([]);

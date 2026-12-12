@@ -6,11 +6,12 @@
  * failure keeps last-known-good data instead of faking healthy idle.
  */
 
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MotionGlobalConfig } from "framer-motion";
 import Home from "./Home";
 import type { ServiceStatus } from "../lib/ipc";
+import { TYPING_CHALLENGE_TEXT } from "../components/ChallengeGate";
 
 MotionGlobalConfig.skipAnimations = true;
 
@@ -19,12 +20,19 @@ vi.mock("../lib/ipc", () => ({
     getStatusSafe: vi.fn(),
     startSession: vi.fn(),
     stopSession: vi.fn(),
+    getSettings: vi.fn(),
+    mintStopChallenge: vi.fn(),
+    verifyStopChallenge: vi.fn(),
   },
 }));
 
 import { ipc } from "../lib/ipc";
 
 const getStatusSafe = vi.mocked(ipc.getStatusSafe);
+const stopSessionMock = vi.mocked(ipc.stopSession);
+const getSettingsMock = vi.mocked(ipc.getSettings);
+const mintStopChallengeMock = vi.mocked(ipc.mintStopChallenge);
+const verifyStopChallengeMock = vi.mocked(ipc.verifyStopChallenge);
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -83,11 +91,11 @@ function buildStatus(activeSession: null | {
 
 const okIdle = (): Envelope => ({ ok: true, data: buildStatus(null) });
 
-const okActive = (): Envelope => ({
+const okActive = (mode: "blocklist" | "lockdown" = "blocklist"): Envelope => ({
   ok: true,
   data: buildStatus({
     id: "session-1",
-    mode: "blocklist",
+    mode,
     started_at: new Date().toISOString(),
     planned_duration_sec: 25 * 60,
     blocklist_snapshot: ["news.com"],
@@ -110,6 +118,16 @@ async function flush(): Promise<void> {
 beforeEach(() => {
   vi.useFakeTimers();
   getStatusSafe.mockReset();
+  stopSessionMock.mockReset();
+  getSettingsMock.mockReset();
+  mintStopChallengeMock.mockReset();
+  verifyStopChallengeMock.mockReset();
+  getSettingsMock.mockResolvedValue({
+    os_allowlist_enabled: true,
+    stop_challenge_lockdown: true,
+    stop_challenge_focus: false,
+  });
+  stopSessionMock.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -205,5 +223,184 @@ describe("Home phases", () => {
     } finally {
       errorSpy.mockRestore();
     }
+  });
+});
+
+describe("Home stop challenge flow", () => {
+  it("shows Stop Session Challenge for lockdown when lockdown toggle is on and stops only after verify", async () => {
+    const polls = queuePolls();
+    const callOrder: string[] = [];
+    getSettingsMock.mockImplementation(async () => {
+      callOrder.push("getSettings");
+      return {
+        os_allowlist_enabled: true,
+        stop_challenge_lockdown: true,
+        stop_challenge_focus: false,
+      };
+    });
+    mintStopChallengeMock.mockImplementation(async () => {
+      callOrder.push("mintStopChallenge");
+      const now = Date.now();
+      return {
+        challenge_id: "chg-lockdown",
+        session_id: "session-1",
+        challenge_type: "countdown",
+        minted_at: new Date(now).toISOString(),
+        expires_at: new Date(now + 15 * 60 * 1000).toISOString(),
+        countdown_duration_sec: 30,
+      };
+    });
+    verifyStopChallengeMock.mockImplementation(async () => {
+      callOrder.push("verifyStopChallenge");
+      return {
+        token: "pass-lockdown-1",
+        session_id: "session-1",
+        expires_at: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+      };
+    });
+    stopSessionMock.mockImplementation(async () => {
+      callOrder.push("stopSession");
+      return null;
+    });
+
+    render(<Home />);
+    polls[0].resolve(okActive("lockdown"));
+    await flush();
+
+    fireEvent.click(screen.getByRole("button", { name: /Stop Session/i }));
+    await flush();
+
+    expect(screen.getByText("Stop Session Challenge")).toBeTruthy();
+    expect(stopSessionMock).not.toHaveBeenCalled();
+
+    const endBtn = screen.getByRole("button", { name: "End Session" }) as HTMLButtonElement;
+    expect(endBtn.disabled).toBe(true);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    await flush();
+
+    expect((screen.getByRole("button", { name: "End Session" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "End Session" }));
+    await flush();
+
+    expect(verifyStopChallengeMock).toHaveBeenCalledWith({ type: "countdown" });
+    expect(stopSessionMock).toHaveBeenCalledWith({
+      token: "pass-lockdown-1",
+      session_id: "session-1",
+    });
+    expect(callOrder).toEqual([
+      "getSettings",
+      "mintStopChallenge",
+      "verifyStopChallenge",
+      "stopSession",
+    ]);
+    expect(polls.length).toBeGreaterThanOrEqual(2);
+    polls[1].resolve(okIdle());
+    await flush();
+    expect(screen.queryByText("Stop Session Challenge")).toBeNull();
+  });
+
+  it("stops a focus session immediately when focus challenge toggle is off", async () => {
+    const polls = queuePolls();
+    render(<Home />);
+    polls[0].resolve(okActive("blocklist"));
+    await flush();
+
+    fireEvent.click(screen.getByRole("button", { name: /Stop Session/i }));
+    await flush();
+
+    expect(mintStopChallengeMock).not.toHaveBeenCalled();
+    expect(verifyStopChallengeMock).not.toHaveBeenCalled();
+    expect(stopSessionMock).toHaveBeenCalledTimes(1);
+    expect(stopSessionMock).toHaveBeenCalledWith();
+    expect(screen.queryByText("Stop Session Challenge")).toBeNull();
+  });
+
+  it("shows Stop Session Challenge for focus session when focus toggle is on and completes via typing proof", async () => {
+    const polls = queuePolls();
+    getSettingsMock.mockResolvedValue({
+      os_allowlist_enabled: true,
+      stop_challenge_lockdown: true,
+      stop_challenge_focus: true,
+    });
+    mintStopChallengeMock.mockResolvedValue({
+      challenge_id: "chg-focus",
+      session_id: "session-1",
+      challenge_type: "typing",
+      minted_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+    });
+    verifyStopChallengeMock.mockResolvedValue({
+      token: "pass-focus-1",
+      session_id: "session-1",
+      expires_at: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+    });
+
+    render(<Home />);
+    polls[0].resolve(okActive("blocklist"));
+    await flush();
+
+    fireEvent.click(screen.getByRole("button", { name: /Stop Session/i }));
+    await flush();
+
+    expect(screen.getByText("Stop Session Challenge")).toBeTruthy();
+    expect(stopSessionMock).not.toHaveBeenCalled();
+
+    const textarea = screen.getByPlaceholderText("Type the exact text above...");
+    fireEvent.change(textarea, { target: { value: TYPING_CHALLENGE_TEXT } });
+    fireEvent.click(screen.getByRole("button", { name: "End Session" }));
+    await flush();
+
+    expect(verifyStopChallengeMock).toHaveBeenCalledWith({
+      type: "typing",
+      text: TYPING_CHALLENGE_TEXT,
+    });
+    expect(stopSessionMock).toHaveBeenCalledWith({
+      token: "pass-focus-1",
+      session_id: "session-1",
+    });
+  });
+
+  it("closes modal without stopping when Cancel & Resume Focus is clicked", async () => {
+    const polls = queuePolls();
+    mintStopChallengeMock.mockResolvedValue({
+      challenge_id: "chg-cancel",
+      session_id: "session-1",
+      challenge_type: "typing",
+      minted_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+    });
+
+    render(<Home />);
+    polls[0].resolve(okActive("lockdown"));
+    await flush();
+
+    fireEvent.click(screen.getByRole("button", { name: /Stop Session/i }));
+    await flush();
+    expect(screen.getByText("Stop Session Challenge")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Cancel & Resume Focus/i }));
+    await flush();
+
+    expect(screen.queryByText("Stop Session Challenge")).toBeNull();
+    expect(verifyStopChallengeMock).not.toHaveBeenCalled();
+    expect(stopSessionMock).not.toHaveBeenCalled();
+  });
+
+  it("surfaces service errors in the actionError banner", async () => {
+    const polls = queuePolls();
+    mintStopChallengeMock.mockRejectedValue(new Error("Service refused stop challenge"));
+
+    render(<Home />);
+    polls[0].resolve(okActive("lockdown"));
+    await flush();
+
+    fireEvent.click(screen.getByRole("button", { name: /Stop Session/i }));
+    await flush();
+
+    expect(screen.getByRole("alert").textContent).toContain("Service refused stop challenge");
+    expect(stopSessionMock).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ipc, ServiceStatus } from "../lib/ipc";
+import { ChallengeProof, ipc, ServiceStatus, StopChallengeView } from "../lib/ipc";
+import { useSingleFlight } from "../lib/singleFlight";
+import { ChallengeGate } from "../components/ChallengeGate";
 import { Play } from "@phosphor-icons/react/Play";
 import { Stop } from "@phosphor-icons/react/Stop";
 import { ShieldCheck } from "@phosphor-icons/react/ShieldCheck";
@@ -40,6 +42,17 @@ export default function Home() {
   const [degraded, setDegraded] = useState(false);
   const [durationInput, setDurationInput] = useState("25");
   const [actionError, setActionError] = useState<string | null>(null);
+  const [pendingChallenge, setPendingChallenge] = useState<StopChallengeView | null>(null);
+  const [challengeError, setChallengeError] = useState<string | null>(null);
+  const { inFlight: stopInFlight, run: runStopFlight } = useSingleFlight();
+
+  useEffect(() => {
+    const activeId = status?.active_session?.session.id;
+    if (pendingChallenge && (!activeId || activeId !== pendingChallenge.session_id)) {
+      setPendingChallenge(null);
+      setChallengeError(null);
+    }
+  }, [status?.active_session?.session.id, pendingChallenge]);
 
   const fetchStatus = async () => {
     const envelope = await ipc.getStatusSafe();
@@ -88,13 +101,29 @@ export default function Home() {
   };
 
   const stopSession = async () => {
-    setActionError(null);
-    try {
-      await ipc.stopSession();
-      fetchStatus();
-    } catch (e) {
-      setActionError(e instanceof Error ? e.message : String(e));
-    }
+    const activeSession = status?.active_session;
+    if (!activeSession) return;
+    await runStopFlight(async () => {
+      setActionError(null);
+      setChallengeError(null);
+      try {
+        const settings = await ipc.getSettings();
+        const requiresChallenge =
+          activeSession.session.mode === "lockdown"
+            ? settings.stop_challenge_lockdown
+            : settings.stop_challenge_focus;
+        if (!requiresChallenge) {
+          await ipc.stopSession();
+          await fetchStatus();
+          return;
+        }
+        const challenge = await ipc.mintStopChallenge();
+        setPendingChallenge(challenge);
+      } catch (e) {
+        setActionError(e instanceof Error ? e.message : String(e));
+        void fetchStatus();
+      }
+    });
   };
 
   if (phase === "loading") {
@@ -239,8 +268,14 @@ export default function Home() {
             {active.session.blocklist_snapshot.length} site
             {active.session.blocklist_snapshot.length !== 1 ? "s" : ""} blocked
           </div>
+          {actionError && (
+            <div role="alert" style={{ marginBottom: "14px", fontSize: "12px", color: "var(--color-pulse)" }}>
+              {actionError}
+            </div>
+          )}
           <button
             type="button"
+            disabled={stopInFlight}
             onClick={stopSession}
             style={{
               display: "inline-flex",
@@ -254,12 +289,17 @@ export default function Home() {
               color: "var(--color-lumen)",
               border: "none",
               borderRadius: "100px",
-              cursor: "pointer",
+              cursor: stopInFlight ? "not-allowed" : "pointer",
+              opacity: stopInFlight ? 0.6 : 1,
               transition: "opacity 0.15s",
               boxShadow: "0 2px 12px rgba(26,26,26,0.15)",
             }}
-            onMouseEnter={(event) => { event.currentTarget.style.opacity = "0.85"; }}
-            onMouseLeave={(event) => { event.currentTarget.style.opacity = "1"; }}
+            onMouseEnter={(event) => {
+              if (!stopInFlight) event.currentTarget.style.opacity = "0.85";
+            }}
+            onMouseLeave={(event) => {
+              event.currentTarget.style.opacity = stopInFlight ? "0.6" : "1";
+            }}
           >
             <Stop weight="fill" size={17} />
             Stop Session
@@ -380,6 +420,36 @@ export default function Home() {
             </button>
           </div>
         </>
+      )}
+
+      {active && pendingChallenge && pendingChallenge.session_id === active.session.id && (
+        <ChallengeGate
+          challengeType={pendingChallenge.challenge_type}
+          mintedAt={pendingChallenge.minted_at}
+          countdownDurationSec={pendingChallenge.countdown_duration_sec}
+          error={challengeError}
+          onSuccess={async (proof: ChallengeProof) => {
+            setChallengeError(null);
+            setActionError(null);
+            try {
+              const pass = await ipc.verifyStopChallenge(proof);
+              await ipc.stopSession({ token: pass.token, session_id: pass.session_id });
+              setPendingChallenge(null);
+              await fetchStatus();
+            } catch (e) {
+              const message = e instanceof Error ? e.message : String(e);
+              setChallengeError(message);
+              setActionError(message);
+              void fetchStatus();
+            }
+          }}
+          onCancel={async () => {
+            setPendingChallenge(null);
+            setChallengeError(null);
+            setActionError(null);
+            await fetchStatus();
+          }}
+        />
       )}
     </div>
   );
