@@ -9,19 +9,20 @@ import { ListChecks } from "@phosphor-icons/react/ListChecks";
 import { CalendarDots } from "@phosphor-icons/react/CalendarDots";
 import Home from "./pages/Home";
 import Blocklists from "./pages/Blocklists";
-import Whitelist from "./pages/Whitelist";
+import Allowlist from "./pages/Allowlist";
 import Schedule from "./pages/Schedule";
 import Presets from "./pages/Presets";
 import History from "./pages/History";
 import Settings from "./pages/Settings";
 import { AppBlockedModal } from "./components/AppBlockedModal";
+import { ServiceStatusProvider, useServiceStatus } from "./components/ServiceStatusProvider";
 import { ipc, BlockedAppEvent } from "./lib/ipc";
 import "./App.css";
 
 const navItems = [
   { path: "/", label: "Focus", icon: <Timer size={18} /> },
   { path: "/blocklists", label: "Block", icon: <Shield size={18} /> },
-  { path: "/whitelist", label: "Allow", icon: <ListChecks size={18} /> },
+  { path: "/allowlist", label: "Allowlist", icon: <ListChecks size={18} /> },
   { path: "/schedule", label: "Schedule", icon: <CalendarDots size={18} /> },
   { path: "/presets", label: "Presets", icon: <ListPlus size={18} /> },
   { path: "/history", label: "History", icon: <ClockCounterClockwise size={18} /> },
@@ -102,7 +103,7 @@ function Topbar() {
                 fontSize: "10px",
                 fontWeight: isActive ? 600 : 400,
                 textDecoration: "none",
-                minWidth: item.label === "Settings" ? "58px" : "50px",
+                minWidth: item.label === "Settings" || item.label === "Allowlist" ? "58px" : "50px",
               }}
             >
               {item.icon}
@@ -117,54 +118,19 @@ function Topbar() {
 
 function AppContent() {
   const navigate = useNavigate();
-  const location = useLocation();
+  const { status } = useServiceStatus();
   const [blockedEvent, setBlockedEvent] = useState<BlockedAppEvent | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const dismissedTimestampRef = useRef<string | null>(null);
 
   useEffect(() => {
-    let isMounted = true;
-    const checkStatus = async () => {
-      try {
-        const envelope = await ipc.getStatusSafe();
-        if (envelope.ok && envelope.data.last_blocked_app && isMounted) {
-          const next = envelope.data.last_blocked_app;
-          if (dismissedTimestampRef.current !== next.timestamp) {
-            setBlockedEvent(next);
-            setIsModalOpen(true);
-          }
-        }
-      } catch {
-        // Quiet poll error
-      }
-    };
-
-    // Perform initial check immediately
-    checkStatus();
-
-    const unsub = ipc.subscribeStatus?.((status) => {
-      if (status.last_blocked_app && isMounted) {
-        const next = status.last_blocked_app;
-        if (dismissedTimestampRef.current !== next.timestamp) {
-          setBlockedEvent(next);
-          setIsModalOpen(true);
-        }
-      }
-    });
-
-    // When away from the Home page (which polls continuously every 1s),
-    // keep a gentle 2.5s poll active so blocked app interception is still detected.
-    let interval: any = null;
-    if (location.pathname !== "/") {
-      interval = setInterval(checkStatus, 2500);
+    const next = status?.last_blocked_app;
+    if (!next) return;
+    if (dismissedTimestampRef.current !== next.timestamp) {
+      setBlockedEvent(next);
+      setIsModalOpen(true);
     }
-
-    return () => {
-      isMounted = false;
-      unsub?.();
-      if (interval) clearInterval(interval);
-    };
-  }, [location.pathname]);
+  }, [status?.last_blocked_app]);
 
   const handleDismiss = useCallback(() => {
     if (blockedEvent?.timestamp) {
@@ -217,7 +183,8 @@ function AppContent() {
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/blocklists" element={<Blocklists />} />
-          <Route path="/whitelist" element={<Whitelist />} />
+          <Route path="/allowlist" element={<Allowlist />} />
+          <Route path="/whitelist" element={<Allowlist />} />
           <Route path="/schedule" element={<Schedule />} />
           <Route path="/presets" element={<Presets />} />
           <Route path="/history" element={<History />} />
@@ -237,9 +204,11 @@ function AppContent() {
 
 function App() {
   return (
-    <Router>
-      <AppContent />
-    </Router>
+    <ServiceStatusProvider>
+      <Router>
+        <AppContent />
+      </Router>
+    </ServiceStatusProvider>
   );
 }
 

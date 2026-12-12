@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { ChallengePassView, ChallengeProof, ipc, ServiceStatus, StopChallengeView } from "../lib/ipc";
+import { useEffect, useState } from "react";
+import { ChallengePassView, ChallengeProof, ipc, StopChallengeView } from "../lib/ipc";
 import { useSingleFlight } from "../lib/singleFlight";
 import { ChallengeGate } from "../components/ChallengeGate";
+import { useServiceStatus } from "../components/ServiceStatusProvider";
 import { Play } from "@phosphor-icons/react/Play";
 import { Stop } from "@phosphor-icons/react/Stop";
 import { ShieldCheck } from "@phosphor-icons/react/ShieldCheck";
@@ -12,34 +13,20 @@ function formatTime(sec: number) {
   return `${m}:${s}`;
 }
 
-/** One honest status for the page; no phase fakes readiness. */
-type HomePhase = "loading" | "unreachable" | "ready";
-
 const warningBannerStyle: React.CSSProperties = {
   marginBottom: "24px",
   padding: "12px 20px",
-  background: "#fff8e0",
-  border: "1px solid #f0d070",
-  borderRadius: "10px",
+  background: "var(--color-glow-soft)",
+  border: "1px solid var(--color-glow)",
+  borderRadius: "var(--radius-md)",
   fontSize: "13px",
-  color: "#7a5c00",
+  color: "var(--color-vast)",
   maxWidth: "480px",
   width: "100%",
 };
 
 export default function Home() {
-  // Last-known-good status. Kept during transient failures so an active
-  // session keeps rendering instead of snapping to a fake idle state.
-  const [status, setStatus] = useState<ServiceStatus | null>(null);
-  // The poll effect mounts once, so its closures must read the latest status
-  // through a ref instead of the render-scoped state variable.
-  const statusRef = useRef<ServiceStatus | null>(null);
-  const recordStatus = (next: ServiceStatus | null) => {
-    statusRef.current = next;
-    setStatus(next);
-  };
-  const [phase, setPhase] = useState<HomePhase>("loading");
-  const [degraded, setDegraded] = useState(false);
+  const { status, loading, unreachable, degraded, refresh, retry } = useServiceStatus();
   const [durationInput, setDurationInput] = useState("25");
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingChallenge, setPendingChallenge] = useState<StopChallengeView | null>(null);
@@ -54,37 +41,6 @@ export default function Home() {
     }
   }, [status?.active_session?.session.id, pendingChallenge]);
 
-  const fetchStatus = async () => {
-    const envelope = await ipc.getStatusSafe();
-    if (envelope.ok) {
-      recordStatus(envelope.data);
-      setDegraded(false);
-      setPhase("ready");
-      return;
-    }
-    if (envelope.kind === "unavailable") {
-      if (statusRef.current?.active_session) {
-        // Mid-session transport loss: keep the session view, warn quietly.
-        setDegraded(true);
-        setPhase("ready");
-      } else {
-        setPhase("unreachable");
-      }
-      return;
-    }
-    // Application error: data channel works, but this poll failed.
-    console.error("[service]", envelope.message);
-    if (!statusRef.current) setPhase("unreachable");
-    else setDegraded(true);
-  };
-
-  useEffect(() => {
-    fetchStatus();
-    const interval = setInterval(fetchStatus, 1000);
-    return () => clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const handleStartSession = async (mode: "blocklist" | "lockdown") => {
     const time = parseInt(durationInput, 10);
     if (isNaN(time) || time <= 0) {
@@ -94,7 +50,7 @@ export default function Home() {
     setActionError(null);
     try {
       await ipc.startSession(mode, time);
-      fetchStatus();
+      void refresh();
     } catch (e) {
       setActionError(e instanceof Error ? e.message : String(e));
     }
@@ -114,19 +70,19 @@ export default function Home() {
             : settings.stop_challenge_focus;
         if (!requiresChallenge) {
           await ipc.stopSession();
-          await fetchStatus();
+          await refresh();
           return;
         }
         const challenge = await ipc.mintStopChallenge();
         setPendingChallenge(challenge);
       } catch (e) {
         setActionError(e instanceof Error ? e.message : String(e));
-        void fetchStatus();
+        void refresh();
       }
     });
   };
 
-  if (phase === "loading") {
+  if (loading) {
     return (
       <div
         style={{
@@ -145,7 +101,7 @@ export default function Home() {
 
   const active = status?.active_session;
 
-  if (phase === "unreachable") {
+  if (unreachable) {
     return (
       <div
         style={{
@@ -183,6 +139,23 @@ export default function Home() {
           Sessions cannot be started or stopped until the FocusBlock service is back. This page
           reconnects automatically.
         </p>
+        <button
+          type="button"
+          onClick={() => void retry()}
+          style={{
+            padding: "10px 22px",
+            fontSize: "14px",
+            fontWeight: 600,
+            fontFamily: "var(--font-sans)",
+            background: "var(--color-vast)",
+            color: "var(--color-lumen)",
+            border: "none",
+            borderRadius: "100px",
+            cursor: "pointer",
+          }}
+        >
+          Retry
+        </button>
       </div>
     );
   }
@@ -438,7 +411,7 @@ export default function Home() {
               const message = e instanceof Error ? e.message : String(e);
               setChallengeError(message);
               setActionError(message);
-              void fetchStatus();
+              void refresh();
               return;
             }
             // The pass is already spent by the mint: close the gate before the
@@ -447,17 +420,17 @@ export default function Home() {
             setPendingChallenge(null);
             try {
               await ipc.stopSession({ token: pass.token, session_id: pass.session_id });
-              await fetchStatus();
+              await refresh();
             } catch (e) {
               setActionError(e instanceof Error ? e.message : String(e));
-              void fetchStatus();
+              void refresh();
             }
           }}
           onCancel={async () => {
             setPendingChallenge(null);
             setChallengeError(null);
             setActionError(null);
-            await fetchStatus();
+            await refresh();
           }}
         />
       )}

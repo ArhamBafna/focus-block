@@ -2,13 +2,16 @@
  * @vitest-environment happy-dom
  *
  * Desktop must not offer a way to undo an active focus session: the domain
- * delete control is disabled while a session owns the blocklist.
+ * delete control is disabled while a session owns the blocklist. When the
+ * service is unreachable, Blocklists shows an honest unreachable state with
+ * Retry and never fakes an active session.
  */
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MotionGlobalConfig } from "framer-motion";
 import Blocklists from "./Blocklists";
+import { ServiceStatusProvider } from "../components/ServiceStatusProvider";
 import type { ServiceStatus } from "../lib/ipc";
 
 MotionGlobalConfig.skipAnimations = true;
@@ -18,7 +21,7 @@ vi.mock("../lib/ipc", () => ({
     listBlocklist: vi.fn(),
     removeBlocklist: vi.fn(),
     listAppBlockTargets: vi.fn(),
-    getStatus: vi.fn(),
+    getStatusSafe: vi.fn(),
   },
 }));
 
@@ -49,6 +52,14 @@ function status(active: boolean): ServiceStatus {
   };
 }
 
+function renderBlocklists() {
+  return render(
+    <ServiceStatusProvider>
+      <Blocklists />
+    </ServiceStatusProvider>,
+  );
+}
+
 beforeEach(() => {
   vi.mocked(ipc.listBlocklist).mockResolvedValue([{ id: 7, domain: "news.com" }]);
   vi.mocked(ipc.listAppBlockTargets).mockResolvedValue({ targets: [] });
@@ -60,11 +71,11 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("Blocklists session guard", () => {
+describe("Blocklists session guard and unreachable state", () => {
   it("disables domain removal while a focus session is active", async () => {
-    vi.mocked(ipc.getStatus).mockResolvedValue(status(true));
+    vi.mocked(ipc.getStatusSafe).mockResolvedValue({ ok: true, data: status(true) });
 
-    render(<Blocklists />);
+    renderBlocklists();
     const button = await screen.findByRole("button", { name: /remove news.com/i });
 
     expect((button as HTMLButtonElement).disabled).toBe(true);
@@ -72,11 +83,33 @@ describe("Blocklists session guard", () => {
   });
 
   it("allows domain removal again once the session ends", async () => {
-    vi.mocked(ipc.getStatus).mockResolvedValue(status(false));
+    vi.mocked(ipc.getStatusSafe).mockResolvedValue({ ok: true, data: status(false) });
 
-    render(<Blocklists />);
+    renderBlocklists();
     const button = await screen.findByRole("button", { name: /remove news.com/i });
 
     expect((button as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("shows an honest service unreachable state with Retry instead of faking an active session", async () => {
+    vi.mocked(ipc.getStatusSafe).mockResolvedValue({
+      ok: false,
+      kind: "unavailable",
+      message: "daemon not running",
+    });
+
+    renderBlocklists();
+
+    expect(await screen.findByText(/service unreachable/i)).toBeTruthy();
+    expect(screen.queryByText(/cannot remove blocked sites while a focus session is active/i)).toBeNull();
+
+    const removeBtn = await screen.findByRole("button", { name: /remove news.com/i });
+    expect((removeBtn as HTMLButtonElement).disabled).toBe(false);
+
+    vi.mocked(ipc.getStatusSafe).mockResolvedValue({ ok: true, data: status(false) });
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+
+    expect(await screen.findByText("news.com")).toBeTruthy();
+    expect(vi.mocked(ipc.getStatusSafe).mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 });

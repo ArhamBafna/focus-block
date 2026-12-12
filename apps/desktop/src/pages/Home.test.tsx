@@ -10,6 +10,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MotionGlobalConfig } from "framer-motion";
 import Home from "./Home";
+import { ServiceStatusProvider } from "../components/ServiceStatusProvider";
 import type { ServiceStatus } from "../lib/ipc";
 import { TYPING_CHALLENGE_TEXT } from "../components/ChallengeGate";
 
@@ -135,10 +136,18 @@ afterEach(() => {
   cleanup();
 });
 
+function renderHome() {
+  return render(
+    <ServiceStatusProvider>
+      <Home />
+    </ServiceStatusProvider>,
+  );
+}
+
 describe("Home phases", () => {
   it("starts in loading and lands on ready once the first poll succeeds", async () => {
     const polls = queuePolls();
-    render(<Home />);
+    renderHome();
 
     expect(screen.getByText(/Loading/i)).toBeTruthy();
 
@@ -152,20 +161,37 @@ describe("Home phases", () => {
 
   it("renders unreachable without any Start buttons while the daemon is down", async () => {
     const polls = queuePolls();
-    render(<Home />);
+    renderHome();
 
     polls[0].resolve(unreachable());
     await flush();
 
     expect(screen.getByText(/Service Unreachable/i)).toBeTruthy();
     expect(screen.getByText(/FocusBlock service is not running/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Retry/i })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Focus/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /lockdown/i })).toBeNull();
   });
 
+  it("retries status poll when Retry button is clicked in unreachable state", async () => {
+    const polls = queuePolls();
+    renderHome();
+
+    polls[0].resolve(unreachable());
+    await flush();
+    expect(screen.getByText(/Service Unreachable/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Retry/i }));
+    expect(polls.length).toBe(2);
+    polls[1].resolve(okIdle());
+    await flush();
+
+    expect(screen.getByText(/ready to focus/i)).toBeTruthy();
+  });
+
   it("recovers to ready automatically on the next poll", async () => {
     const polls = queuePolls();
-    render(<Home />);
+    renderHome();
 
     polls[0].resolve(unreachable());
     await flush();
@@ -187,7 +213,7 @@ describe("Home phases", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const polls = queuePolls();
-      render(<Home />);
+      renderHome();
 
       polls[0].resolve(okActive());
       await flush();
@@ -213,7 +239,7 @@ describe("Home phases", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const polls = queuePolls();
-      render(<Home />);
+      renderHome();
 
       polls[0].resolve({ ok: false, kind: "app", message: "store corrupted" });
       await flush();
@@ -263,7 +289,7 @@ describe("Home stop challenge flow", () => {
       return null;
     });
 
-    render(<Home />);
+    renderHome();
     polls[0].resolve(okActive("lockdown"));
     await flush();
 
@@ -304,7 +330,7 @@ describe("Home stop challenge flow", () => {
 
   it("stops a focus session immediately when focus challenge toggle is off", async () => {
     const polls = queuePolls();
-    render(<Home />);
+    renderHome();
     polls[0].resolve(okActive("blocklist"));
     await flush();
 
@@ -338,7 +364,7 @@ describe("Home stop challenge flow", () => {
       expires_at: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
     });
 
-    render(<Home />);
+    renderHome();
     polls[0].resolve(okActive("blocklist"));
     await flush();
 
@@ -373,7 +399,7 @@ describe("Home stop challenge flow", () => {
       expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
     });
 
-    render(<Home />);
+    renderHome();
     polls[0].resolve(okActive("lockdown"));
     await flush();
 
@@ -405,7 +431,7 @@ describe("Home stop challenge flow", () => {
     });
     stopSessionMock.mockRejectedValue(new Error("Service refused the stop"));
 
-    render(<Home />);
+    renderHome();
     polls[0].resolve(okActive("lockdown"));
     await flush();
 
@@ -425,7 +451,7 @@ describe("Home stop challenge flow", () => {
     const polls = queuePolls();
     mintStopChallengeMock.mockRejectedValue(new Error("Service refused stop challenge"));
 
-    render(<Home />);
+    renderHome();
     polls[0].resolve(okActive("lockdown"));
     await flush();
 

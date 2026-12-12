@@ -1,5 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { ipc, AppBlockEntry, AppBlockTarget, DomainEntry } from "../lib/ipc";
+import { useServiceStatus } from "../components/ServiceStatusProvider";
+import { ServiceStatusNotice } from "../components/ServiceStatusNotice";
 import { File } from "@phosphor-icons/react/File";
 import { Plus } from "@phosphor-icons/react/Plus";
 import { SpinnerGap } from "@phosphor-icons/react/SpinnerGap";
@@ -34,19 +36,11 @@ export default function Blocklists() {
   const [storePickerOpen, setStorePickerOpen] = useState(false);
   const [selectedPackageFamily, setSelectedPackageFamily] = useState("");
   const [appNotice, setAppNotice] = useState<Notice>(null);
+  const { status, unreachable, degraded, error: statusError, retry } = useServiceStatus();
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [sessionActive, setSessionActive] = useState(false);
+  const wasUnreachableRef = useRef(false);
 
-  const fetchSessionState = async () => {
-    try {
-      const current = await ipc.getStatus();
-      setSessionActive(Boolean(current.active_session));
-    } catch {
-      // An unreachable service cannot grant permission to bypass the lock;
-      // keep removals disabled rather than assuming no session is running.
-      setSessionActive(true);
-    }
-  };
+  const sessionActive = !unreachable && Boolean(status?.active_session);
 
   const fetchDomains = async () => {
     try {
@@ -72,14 +66,17 @@ export default function Blocklists() {
   };
 
   useEffect(() => {
-    fetchDomains();
-    fetchAppTargets();
-    void fetchSessionState();
-    const timer = window.setInterval(() => {
-      void fetchSessionState();
-    }, 2000);
-    return () => window.clearInterval(timer);
+    void fetchDomains();
+    void fetchAppTargets();
   }, []);
+
+  useEffect(() => {
+    if (wasUnreachableRef.current && !unreachable) {
+      void fetchDomains();
+      void fetchAppTargets();
+    }
+    wasUnreachableRef.current = unreachable;
+  }, [unreachable]);
 
   const handleToggleApp = async (app: DiscoveredApp) => {
     const match = appTargets.find((entry) => {
@@ -273,23 +270,14 @@ export default function Blocklists() {
         </button>
       </form>
 
-      {/* A running session owns the list; explain why deletion is unavailable. */}
-      {sessionActive && (
-        <div
-          role="status"
-          style={{
-            marginBottom: "12px",
-            padding: "8px 12px",
-            background: "#fff0f0",
-            border: "1px solid #f8d0d0",
-            borderRadius: "8px",
-            fontSize: "12px",
-            color: "var(--color-pulse)",
-          }}
-        >
-          Cannot remove blocked sites while a focus session is active.
-        </div>
-      )}
+      <ServiceStatusNotice
+        unreachable={unreachable}
+        degraded={degraded}
+        error={statusError}
+        sessionActive={sessionActive}
+        sessionActiveMessage="Cannot remove blocked sites while a focus session is active."
+        onRetry={() => void retry()}
+      />
 
       {/* Error */}
       {error && (

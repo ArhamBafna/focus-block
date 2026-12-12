@@ -1,36 +1,18 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { ipc, DomainEntry } from "../lib/ipc";
+import { useServiceStatus } from "../components/ServiceStatusProvider";
+import { ServiceStatusNotice } from "../components/ServiceStatusNotice";
 import { Trash } from "@phosphor-icons/react/Trash";
 import { Plus } from "@phosphor-icons/react/Plus";
 
-/**
- * Shared domain-list editor. Today only the whitelist page exists (the
- * Blocklists page has its own richer layout with app targets), so the copy
- * below is whitelist-specific until a second list needs this component.
- */
-const COPY = {
-  title: "Whitelist",
-  subtitle: "Sites always allowed, even during Lockdown mode.",
-  placeholder: "e.g. github.com or https://notion.so/",
-  empty: "No domains whitelisted. Sites added here bypass Lockdown mode.",
-};
-
-export default function DomainListPage() {
+export default function Allowlist() {
+  const { status, unreachable, degraded, error: statusError, retry } = useServiceStatus();
   const [domains, setDomains] = useState<DomainEntry[]>([]);
   const [newDomain, setNewDomain] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [sessionActive, setSessionActive] = useState(false);
+  const wasUnreachableRef = useRef(false);
 
-  const fetchSessionState = async () => {
-    try {
-      const current = await ipc.getStatus();
-      setSessionActive(Boolean(current.active_session));
-    } catch {
-      // If the service cannot be reached, assume the lock rather than letting
-      // the UI offer a bypass the service would reject anyway.
-      setSessionActive(true);
-    }
-  };
+  const sessionActive = !unreachable && Boolean(status?.active_session);
 
   const fetchDomains = async () => {
     try {
@@ -43,13 +25,15 @@ export default function DomainListPage() {
   };
 
   useEffect(() => {
-    fetchDomains();
-    void fetchSessionState();
-    const timer = window.setInterval(() => {
-      void fetchSessionState();
-    }, 2000);
-    return () => window.clearInterval(timer);
+    void fetchDomains();
   }, []);
+
+  useEffect(() => {
+    if (wasUnreachableRef.current && !unreachable) {
+      void fetchDomains();
+    }
+    wasUnreachableRef.current = unreachable;
+  }, [unreachable]);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,9 +42,9 @@ export default function DomainListPage() {
     try {
       await ipc.addWhitelist(newDomain);
       setNewDomain("");
-      fetchDomains();
-    } catch (e: any) {
-      setError(e?.message || String(e));
+      void fetchDomains();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -77,10 +61,10 @@ export default function DomainListPage() {
             letterSpacing: "-0.4px",
           }}
         >
-          {COPY.title}
+          Allowlist
         </h1>
         <p style={{ margin: "6px 0 0", fontSize: "14px", color: "var(--color-neutral-500)" }}>
-          {COPY.subtitle}
+          Sites always allowed, even during Lockdown mode.
         </p>
       </div>
 
@@ -89,8 +73,11 @@ export default function DomainListPage() {
         <input
           type="text"
           value={newDomain}
-          onChange={(e) => { setNewDomain(e.target.value); setError(null); }}
-          placeholder={COPY.placeholder}
+          onChange={(e) => {
+            setNewDomain(e.target.value);
+            setError(null);
+          }}
+          placeholder="e.g. github.com or https://notion.so/"
           style={{
             flex: 1,
             padding: "10px 14px",
@@ -132,23 +119,14 @@ export default function DomainListPage() {
         </button>
       </form>
 
-      {/* A running session owns the allowlist; explain why deletion is unavailable. */}
-      {sessionActive && (
-        <div
-          role="status"
-          style={{
-            marginBottom: "16px",
-            padding: "10px 14px",
-            background: "#fff0f0",
-            border: "1px solid #f8d0d0",
-            borderRadius: "8px",
-            fontSize: "13px",
-            color: "#b02020",
-          }}
-        >
-          Cannot change allowed sites while a focus session is active.
-        </div>
-      )}
+      <ServiceStatusNotice
+        unreachable={unreachable}
+        degraded={degraded}
+        error={statusError}
+        sessionActive={sessionActive}
+        sessionActiveMessage="Cannot change allowed sites while a focus session is active."
+        onRetry={() => void retry()}
+      />
 
       {/* Error */}
       {error && (
@@ -156,11 +134,11 @@ export default function DomainListPage() {
           style={{
             marginBottom: "16px",
             padding: "10px 14px",
-            background: "#fff0f0",
-            border: "1px solid #f8d0d0",
+            background: "var(--color-pulse-soft)",
+            border: "1px solid var(--color-pulse)",
             borderRadius: "8px",
             fontSize: "13px",
-            color: "#b02020",
+            color: "var(--color-pulse)",
           }}
         >
           {error}
@@ -187,15 +165,19 @@ export default function DomainListPage() {
             </span>
             <button
               aria-label={`Remove ${d.domain}`}
-              title={sessionActive ? "Cannot change allowed sites while a focus session is active" : `Remove ${d.domain}`}
+              title={
+                sessionActive
+                  ? "Cannot change allowed sites while a focus session is active"
+                  : `Remove ${d.domain}`
+              }
               disabled={sessionActive}
               onClick={async () => {
                 if (sessionActive) return;
                 try {
                   await ipc.removeWhitelist(d.id);
-                  fetchDomains();
-                } catch (e: any) {
-                  setError(e?.message || String(e));
+                  void fetchDomains();
+                } catch (e: unknown) {
+                  setError(e instanceof Error ? e.message : String(e));
                 }
               }}
               style={{
@@ -226,7 +208,7 @@ export default function DomainListPage() {
               fontSize: "14px",
             }}
           >
-            {COPY.empty}
+            No domains on your allowlist yet. Sites added here bypass Lockdown mode.
           </div>
         )}
       </div>
