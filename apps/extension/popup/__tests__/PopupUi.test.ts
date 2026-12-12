@@ -1,0 +1,126 @@
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import { describe, expect, it, vi } from "vitest";
+import { Topbar } from "../App";
+import { ModeDescription } from "../pages/Home";
+import Blocklists from "../pages/Blocklists";
+import Whitelist, { TemporaryAllowModal } from "../pages/Whitelist";
+import Schedule from "../pages/Schedule";
+import History from "../pages/History";
+import Settings from "../pages/Settings";
+import { ListLoadError } from "../components/LoadState";
+
+describe("Extension popup 380px layout, wrapping, transitions, and initial states", () => {
+  it("renders all 6 nav items inside a non-scrolling 380px grid header", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(MemoryRouter, null, React.createElement(Topbar)),
+    );
+    for (const label of ["Focus", "Block", "Allow", "Schedule", "History", "Settings"]) {
+      expect(html).toContain(`title="${label}"`);
+      expect(html).toContain(`>${label}<`);
+    }
+    expect(html).toContain("grid-template-columns:repeat(6, minmax(0, 1fr))");
+    expect(html).not.toContain("min-width:66px");
+    expect(html).not.toContain("min-width:50px");
+  });
+
+  it("wraps mode descriptions without nowrap overflow", () => {
+    const lockdownHtml = renderToStaticMarkup(
+      React.createElement(ModeDescription, { mode: "lockdown" }),
+    );
+    const blocklistHtml = renderToStaticMarkup(
+      React.createElement(ModeDescription, { mode: "blocklist" }),
+    );
+
+    expect(lockdownHtml).toContain("block all sites except those in allow list for a set time");
+    expect(lockdownHtml).not.toContain("white-space:nowrap");
+    expect(blocklistHtml).toContain("block sites in blocked list for a set time");
+    expect(blocklistHtml).not.toContain("white-space:nowrap");
+  });
+
+  it("renders loading states instead of flashing empty copy before initial fetch resolves", () => {
+    const blocklistsHtml = renderToStaticMarkup(React.createElement(Blocklists));
+    expect(blocklistsHtml).toContain("Loading…");
+    expect(blocklistsHtml).not.toContain("No domains yet");
+
+    const whitelistHtml = renderToStaticMarkup(React.createElement(Whitelist));
+    expect(whitelistHtml).toContain("Loading…");
+    expect(whitelistHtml).not.toContain("No allowed sites yet");
+
+    const scheduleHtml = renderToStaticMarkup(React.createElement(Schedule));
+    expect(scheduleHtml).toContain("Loading…");
+    expect(scheduleHtml).not.toContain("No schedules yet");
+
+    const historyHtml = renderToStaticMarkup(React.createElement(History));
+    expect(historyHtml).toContain("Loading…");
+    expect(historyHtml).not.toContain("No sessions yet");
+
+    const settingsHtml = renderToStaticMarkup(React.createElement(Settings));
+    expect(settingsHtml).toContain("Loading…");
+  });
+
+  it("renders ListLoadError with alert role and Retry action", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ListLoadError, { message: "Storage read failed", onRetry: vi.fn() }),
+    );
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("Storage read failed");
+    expect(html).toContain(">Retry</button>");
+  });
+
+  it("renders Whitelist temporary allow modal with confirm-backdrop and confirm-dialog transitions", () => {
+    const attempt = {
+      attempt_id: "att-1",
+      wait_sec: 10,
+      ready_at: Date.now() + 10_000,
+      used_count: 0,
+      max_count: 3,
+      remaining_count: 3,
+    };
+
+    const waitHtml = renderToStaticMarkup(
+      React.createElement(TemporaryAllowModal, {
+        step: "wait",
+        attempt,
+        waitRemainingSec: 10,
+        domain: "",
+        durationValue: 15,
+        durationUnit: "minutes",
+        reason: "",
+        error: null,
+        submitting: false,
+        onDomainChange: vi.fn(),
+        onDurationValueChange: vi.fn(),
+        onDurationUnitChange: vi.fn(),
+        onReasonChange: vi.fn(),
+        onCancel: vi.fn(),
+        onSubmit: vi.fn(),
+      }),
+    );
+    expect(waitHtml).toContain("confirm-backdrop");
+    expect(waitHtml).toContain("confirm-dialog");
+
+    const formHtml = renderToStaticMarkup(
+      React.createElement(TemporaryAllowModal, {
+        step: "form",
+        attempt,
+        waitRemainingSec: 0,
+        domain: "github.com",
+        durationValue: 15,
+        durationUnit: "minutes",
+        reason: "Docs",
+        error: null,
+        submitting: false,
+        onDomainChange: vi.fn(),
+        onDurationValueChange: vi.fn(),
+        onDurationUnitChange: vi.fn(),
+        onReasonChange: vi.fn(),
+        onCancel: vi.fn(),
+        onSubmit: vi.fn(),
+      }),
+    );
+    expect(formHtml).toContain("confirm-backdrop");
+    expect(formHtml).toContain("confirm-dialog");
+  });
+});

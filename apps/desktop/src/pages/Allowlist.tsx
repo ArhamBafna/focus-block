@@ -1,7 +1,8 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { ipc, DomainEntry } from "../lib/ipc";
 import { useServiceStatus } from "../components/ServiceStatusProvider";
 import { ServiceStatusNotice } from "../components/ServiceStatusNotice";
+import { ListEmpty, ListLoadError, ListLoading, useLoadState } from "../components/LoadState";
 import { Trash } from "@phosphor-icons/react/Trash";
 import { Plus } from "@phosphor-icons/react/Plus";
 
@@ -11,29 +12,30 @@ export default function Allowlist() {
   const [newDomain, setNewDomain] = useState("");
   const [error, setError] = useState<string | null>(null);
   const wasUnreachableRef = useRef(false);
+  const { phase, loadError, runLoad, retryLoad } = useLoadState(setError);
 
   const sessionActive = !unreachable && Boolean(status?.active_session);
 
-  const fetchDomains = async () => {
-    try {
-      const list = await ipc.listWhitelist();
-      setDomains(Array.isArray(list) ? list : []);
-    } catch (e) {
-      console.error(e);
-      setDomains([]);
-    }
-  };
+  const loadDomains = useCallback(
+    () =>
+      runLoad(
+        () => ipc.listWhitelist(),
+        (list) => setDomains(Array.isArray(list) ? list : []),
+        "Could not load allowlist.",
+      ),
+    [runLoad],
+  );
 
   useEffect(() => {
-    void fetchDomains();
-  }, []);
+    void loadDomains();
+  }, [loadDomains]);
 
   useEffect(() => {
     if (wasUnreachableRef.current && !unreachable) {
-      void fetchDomains();
+      void loadDomains();
     }
     wasUnreachableRef.current = unreachable;
-  }, [unreachable]);
+  }, [unreachable, loadDomains]);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,7 +44,7 @@ export default function Allowlist() {
     try {
       await ipc.addWhitelist(newDomain);
       setNewDomain("");
-      void fetchDomains();
+      void loadDomains();
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -148,67 +150,83 @@ export default function Allowlist() {
 
       {/* Domain list */}
       <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-        {domains.map((d) => (
-          <div
-            key={d.id}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "12px 16px",
-              background: "var(--color-surface)",
-              border: "1px solid var(--color-lumen-dark)",
-              borderRadius: "var(--radius-card)",
-            }}
-          >
-            <span style={{ fontSize: "14px", fontWeight: 500, color: "var(--color-vast)" }}>
-              {d.domain}
-            </span>
-            <button
-              type="button"
-              className="btn-icon-danger"
-              aria-label={`Remove ${d.domain}`}
-              title={
-                sessionActive
-                  ? "Cannot change allowed sites while a focus session is active"
-                  : `Remove ${d.domain}`
-              }
-              disabled={sessionActive}
-              onClick={async () => {
-                if (sessionActive) return;
-                try {
-                  await ipc.removeWhitelist(d.id);
-                  void fetchDomains();
-                } catch (e: unknown) {
-                  setError(e instanceof Error ? e.message : String(e));
-                }
-              }}
-              style={{
-                background: "none",
-                border: "none",
-                cursor: sessionActive ? "not-allowed" : "pointer",
-                padding: "4px",
-                borderRadius: "var(--radius-control)",
-                display: "flex",
-                alignItems: "center",
-                opacity: sessionActive ? 0.45 : 1,
-              }}
-            >
-              <Trash size={16} weight="bold" />
-            </button>
-          </div>
-        ))}
-        {domains.length === 0 && (
-          <div
-            style={{
-              textAlign: "center",
-              padding: "48px 0",
-              color: "var(--color-neutral-400)",
-              fontSize: "14px",
-            }}
-          >
-            No domains on your allowlist yet. Sites added here bypass Lockdown mode.
-          </div>
+        {phase === "loading" ? (
+          <ListLoading />
+        ) : phase === "error" ? (
+          <ListLoadError
+            message={loadError ?? "Could not load allowlist."}
+            onRetry={() =>
+              retryLoad(
+                () => ipc.listWhitelist(),
+                (list) => setDomains(Array.isArray(list) ? list : []),
+                "Could not load allowlist.",
+              )
+            }
+          />
+        ) : (
+          <>
+            {domains.map((d) => (
+              <div
+                key={d.id}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  padding: "12px 16px",
+                  background: "var(--color-surface)",
+                  border: "1px solid var(--color-lumen-dark)",
+                  borderRadius: "var(--radius-card)",
+                }}
+              >
+                <span style={{ fontSize: "14px", fontWeight: 500, color: "var(--color-vast)", overflowWrap: "anywhere" }}>
+                  {d.domain}
+                </span>
+                <button
+                  type="button"
+                  className="btn-icon-danger"
+                  aria-label={`Remove ${d.domain}`}
+                  title={
+                    sessionActive
+                      ? "Cannot change allowed sites while a focus session is active"
+                      : `Remove ${d.domain}`
+                  }
+                  disabled={sessionActive}
+                  onClick={async () => {
+                    if (sessionActive) return;
+                    try {
+                      await ipc.removeWhitelist(d.id);
+                      void loadDomains();
+                    } catch (e: unknown) {
+                      setError(e instanceof Error ? e.message : String(e));
+                    }
+                  }}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    cursor: sessionActive ? "not-allowed" : "pointer",
+                    minWidth: "32px",
+                    minHeight: "32px",
+                    padding: "4px",
+                    borderRadius: "var(--radius-control)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                    opacity: sessionActive ? 0.45 : 1,
+                  }}
+                >
+                  <Trash size={16} weight="bold" />
+                </button>
+              </div>
+            ))}
+            {domains.length === 0 && (
+              <ListEmpty
+                message="No domains on your allowlist yet. Sites added here bypass Lockdown mode."
+                padding="48px 0"
+                fontSize="14px"
+              />
+            )}
+          </>
         )}
       </div>
     </div>

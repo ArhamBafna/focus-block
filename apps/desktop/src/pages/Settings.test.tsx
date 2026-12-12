@@ -99,7 +99,7 @@ describe("Desktop Settings page", () => {
     });
   });
 
-  it("still renders extension bridge status and repair button when getSettings fails", async () => {
+  it("still renders extension bridge status and repair button when getSettings fails, and recovers on Retry", async () => {
     getSettingsMock.mockRejectedValueOnce(new Error("Connection refused"));
     checkExtensionBridgeMock.mockResolvedValueOnce({
       linked: false,
@@ -114,6 +114,25 @@ describe("Desktop Settings page", () => {
       expect(screen.getByText("Connection refused")).toBeTruthy();
       expect(screen.getByText("Extension not linked")).toBeTruthy();
       expect(screen.getByText("Repair")).toBeTruthy();
+    });
+
+    getSettingsMock.mockResolvedValueOnce({
+      os_allowlist_enabled: true,
+      stop_challenge_lockdown: true,
+      stop_challenge_focus: false,
+    });
+    checkExtensionBridgeMock.mockResolvedValueOnce({
+      linked: true,
+      manifest_path: "C:\\path\\com.focusblock.bridge.json",
+      host_path: "C:\\path\\focus-native-host.exe",
+      message: "Bridge healthy",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("switch", { name: "OS Essentials Allowlist" })).toBeTruthy();
+      expect(screen.getByText("Extension linked")).toBeTruthy();
     });
   });
 

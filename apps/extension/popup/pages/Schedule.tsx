@@ -1,7 +1,8 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 import { CalendarDots, Clock, PencilSimple, Plus, Trash, X } from "@phosphor-icons/react";
 import { ALL_DAYS, localDateKey } from "@shared";
 import { ipc, Schedule as ScheduleType, SessionMode } from "../lib/ipc";
+import { ListEmpty, ListLoadError, ListLoading, useLoadState } from "../components/LoadState";
 
 const WEEKDAYS = [1, 2, 3, 4, 5];
 const WEEKENDS = [0, 6];
@@ -58,18 +59,21 @@ export default function Schedule() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const { phase, loadError, runLoad, retryLoad } = useLoadState(setError);
 
-  const loadSchedules = async () => {
-    try {
-      setSchedules(await ipc.getSchedules());
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load schedules.");
-    }
-  };
+  const loadSchedules = useCallback(
+    () =>
+      runLoad(
+        () => ipc.getSchedules(),
+        (list) => setSchedules(Array.isArray(list) ? list : []),
+        "Could not load schedules.",
+      ),
+    [runLoad],
+  );
 
   useEffect(() => {
-    loadSchedules();
-  }, []);
+    void loadSchedules();
+  }, [loadSchedules]);
 
   const resetForm = () => {
     setStartTime("09:00");
@@ -226,40 +230,55 @@ export default function Schedule() {
       </form>
 
       <div style={{ display: "flex", flexDirection: "column", gap: "7px" }}>
-        {schedules.map((schedule) => (
-          <div key={schedule.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", padding: "11px 12px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-card)" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "9px", minWidth: 0 }}>
-              <div style={{ width: "30px", height: "30px", borderRadius: "var(--radius-control)", background: schedule.mode === "lockdown" ? "var(--color-error-bg)" : "var(--color-accent-50)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                <CalendarDots size={15} color={modeColor(schedule.mode)} weight="bold" />
+        {phase === "loading" ? (
+          <ListLoading />
+        ) : phase === "error" ? (
+          <ListLoadError
+            message={loadError ?? "Could not load schedules."}
+            onRetry={() =>
+              retryLoad(
+                () => ipc.getSchedules(),
+                (list) => setSchedules(Array.isArray(list) ? list : []),
+                "Could not load schedules.",
+              )
+            }
+          />
+        ) : (
+          <>
+            {schedules.map((schedule) => (
+              <div key={schedule.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", padding: "11px 12px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-card)" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "9px", minWidth: 0 }}>
+                  <div style={{ width: "30px", height: "30px", borderRadius: "var(--radius-control)", background: schedule.mode === "lockdown" ? "var(--color-error-bg)" : "var(--color-accent-50)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                    <CalendarDots size={15} color={modeColor(schedule.mode)} weight="bold" />
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "5px", fontSize: "13px", fontWeight: 600, color: "var(--color-vast)" }}>
+                      <Clock size={13} weight="bold" color="var(--color-neutral-400)" />
+                      {displayTime(schedule.start_time)} – {displayTime(schedule.end_time)}
+                    </div>
+                    <div style={{ marginTop: "3px", fontSize: "11px", color: "var(--color-neutral-500)", lineHeight: 1.35 }}>
+                      {daySummary(schedule.days_of_week)} · {endSummary(schedule.ends_on)}
+                    </div>
+                    <div style={{ marginTop: "2px", fontSize: "11px", color: modeColor(schedule.mode), fontWeight: 600 }}>
+                      {modeLabel(schedule.mode)}
+                    </div>
+                  </div>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: "2px" }}>
+                  <button type="button" className="btn-icon" onClick={() => beginEdit(schedule)} aria-label={`Edit ${schedule.start_time} schedule`} style={iconButtonStyle}>
+                    <PencilSimple size={15} weight="bold" />
+                  </button>
+                  <button type="button" className="btn-icon-danger" onClick={() => removeSchedule(schedule.id)} aria-label={`Delete ${schedule.start_time} schedule`} style={iconButtonStyle}>
+                    <Trash size={15} weight="bold" />
+                  </button>
+                </div>
               </div>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "5px", fontSize: "13px", fontWeight: 600, color: "var(--color-vast)" }}>
-                  <Clock size={13} weight="bold" color="var(--color-neutral-400)" />
-                  {displayTime(schedule.start_time)} – {displayTime(schedule.end_time)}
-                </div>
-                <div style={{ marginTop: "3px", fontSize: "11px", color: "var(--color-neutral-500)", lineHeight: 1.35 }}>
-                  {daySummary(schedule.days_of_week)} · {endSummary(schedule.ends_on)}
-                </div>
-                <div style={{ marginTop: "2px", fontSize: "11px", color: modeColor(schedule.mode), fontWeight: 600 }}>
-                  {modeLabel(schedule.mode)}
-                </div>
-              </div>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: "2px" }}>
-              <button type="button" className="btn-icon" onClick={() => beginEdit(schedule)} aria-label={`Edit ${schedule.start_time} schedule`} style={iconButtonStyle}>
-                <PencilSimple size={15} weight="bold" />
-              </button>
-              <button type="button" className="btn-icon-danger" onClick={() => removeSchedule(schedule.id)} aria-label={`Delete ${schedule.start_time} schedule`} style={iconButtonStyle}>
-                <Trash size={15} weight="bold" />
-              </button>
-            </div>
-          </div>
-        ))}
+            ))}
 
-        {schedules.length === 0 && (
-          <div style={{ textAlign: "center", padding: "28px 0", color: "var(--color-neutral-400)", fontSize: "13px" }}>
-            No schedules yet. Your first focus block can repeat every week.
-          </div>
+            {schedules.length === 0 && (
+              <ListEmpty message="No schedules yet. Your first focus block can repeat every week." padding="28px 0" />
+            )}
+          </>
         )}
       </div>
     </div>
@@ -274,5 +293,5 @@ const presetButtonStyle = { border: "1px solid var(--color-lumen-dark)", borderR
 const dayButtonStyle = { height: "29px", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-control)", fontFamily: "var(--font-sans)", fontSize: "12px", fontWeight: 700, cursor: "pointer" };
 const primaryButtonStyle = { width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", padding: "10px 14px", border: "none", borderRadius: "var(--radius-pill)", background: "var(--color-vast)", color: "var(--color-lumen)", fontFamily: "var(--font-sans)", fontSize: "13px", fontWeight: 600 };
 const quietButtonStyle = { display: "inline-flex", alignItems: "center", gap: "3px", border: "none", background: "transparent", color: "var(--color-neutral-500)", fontFamily: "var(--font-sans)", fontSize: "11px", fontWeight: 600, cursor: "pointer", padding: "3px" };
-const iconButtonStyle = { display: "flex", alignItems: "center", justifyContent: "center", width: "28px", height: "28px", border: "none", borderRadius: "var(--radius-control)", background: "transparent", cursor: "pointer" };
+const iconButtonStyle = { display: "flex", alignItems: "center", justifyContent: "center", minWidth: "32px", minHeight: "32px", width: "32px", height: "32px", border: "none", borderRadius: "var(--radius-control)", background: "transparent", cursor: "pointer" };
 const errorStyle = { marginBottom: "10px", padding: "9px 10px", borderRadius: "var(--radius-control)", background: "var(--color-error-bg)", border: "1px solid var(--color-error-border)", color: "var(--color-error-text)", fontSize: "12px", lineHeight: 1.35 };

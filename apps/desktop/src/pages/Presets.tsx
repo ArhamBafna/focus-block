@@ -1,6 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { ipc, Preset, SessionMode } from "../lib/ipc";
+import { ListEmpty, ListLoadError, ListLoading, useLoadState } from "../components/LoadState";
 import { Trash } from "@phosphor-icons/react/Trash";
 import { Plus } from "@phosphor-icons/react/Plus";
 import { X } from "@phosphor-icons/react/X";
@@ -30,20 +31,21 @@ export default function Presets() {
   const [saving, setSaving] = useState(false);
   const [startingId, setStartingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { phase, loadError, runLoad, retryLoad } = useLoadState(setError);
 
-  const fetchPresets = async () => {
-    try {
-      const list = await ipc.listPresets();
-      setPresets(Array.isArray(list) ? list : []);
-    } catch (e) {
-      console.error(e);
-      setPresets([]);
-    }
-  };
+  const loadPresets = useCallback(
+    () =>
+      runLoad(
+        () => ipc.listPresets(),
+        (list) => setPresets(Array.isArray(list) ? list : []),
+        "Could not load presets.",
+      ),
+    [runLoad],
+  );
 
   useEffect(() => {
-    fetchPresets();
-  }, []);
+    void loadPresets();
+  }, [loadPresets]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,7 +62,7 @@ export default function Presets() {
       );
       setForm(EMPTY_FORM);
       setShowForm(false);
-      fetchPresets();
+      void loadPresets();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create preset.");
     } finally {
@@ -86,7 +88,7 @@ export default function Presets() {
     setError(null);
     try {
       await ipc.deletePreset(preset.id);
-      fetchPresets();
+      void loadPresets();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not delete preset.");
     }
@@ -134,6 +136,7 @@ export default function Presets() {
       {/* New Preset Form */}
       {showForm && (
         <div
+          className="confirm-dialog"
           style={{
             marginBottom: "24px",
             padding: "20px",
@@ -147,8 +150,9 @@ export default function Presets() {
             <button
               type="button"
               className="btn-icon"
+              aria-label="Close preset form"
               onClick={() => { setShowForm(false); setForm(EMPTY_FORM); }}
-              style={{ background: "none", border: "none", cursor: "pointer", display: "flex", padding: "4px", borderRadius: "var(--radius-control)" }}
+              style={{ background: "none", border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", minWidth: "32px", minHeight: "32px", padding: "4px", borderRadius: "var(--radius-control)" }}
             >
               <X size={16} weight="bold" />
             </button>
@@ -316,98 +320,116 @@ export default function Presets() {
       )}
 
       {/* Preset grid */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: "8px" }}>
-        {presets.map((p) => (
-          <div
-            key={p.id}
-            style={{
-              padding: "12px 14px",
-              background: "var(--color-surface)",
-              border: "1px solid var(--color-lumen-dark)",
-              borderRadius: "var(--radius-card)",
-              display: "flex",
-              flexDirection: "column",
-              gap: "8px",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "8px" }}>
-              <div>
-                <div style={{ fontSize: "15px", fontWeight: 600, color: "var(--color-vast)" }}>{p.name}</div>
-                <div style={{ display: "flex", alignItems: "center", gap: "10px", marginTop: "4px" }}>
-                  <span style={{ display: "flex", alignItems: "center", gap: "4px", fontSize: "12px", color: "var(--color-neutral-500)" }}>
-                    <Shield size={12} weight="bold" />
-                    <span style={{ textTransform: "capitalize" }}>{p.mode}</span>
-                  </span>
-                  <span style={{ display: "flex", alignItems: "center", gap: "4px", fontSize: "12px", color: "var(--color-neutral-500)" }}>
-                    <Clock size={12} weight="bold" />
-                    {p.duration_minutes}m
-                  </span>
-                  <span style={{ fontSize: "12px", color: "var(--color-neutral-500)" }}>
-                    {p.mode === "blocklist"
-                      ? p.blocklist.length > 0
-                        ? `${p.blocklist.length} site${p.blocklist.length === 1 ? "" : "s"}`
-                        : "Uses current blocklist"
-                      : "Everything"}
-                  </span>
+      {phase === "loading" ? (
+        <ListLoading />
+      ) : phase === "error" ? (
+        <ListLoadError
+          message={loadError ?? "Could not load presets."}
+          onRetry={() =>
+            retryLoad(
+              () => ipc.listPresets(),
+              (list) => setPresets(Array.isArray(list) ? list : []),
+              "Could not load presets.",
+            )
+          }
+        />
+      ) : (
+        <>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: "8px" }}>
+            {presets.map((p) => (
+              <div
+                key={p.id}
+                style={{
+                  padding: "12px 14px",
+                  background: "var(--color-surface)",
+                  border: "1px solid var(--color-lumen-dark)",
+                  borderRadius: "var(--radius-card)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "8px",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "8px" }}>
+                  <div>
+                    <div style={{ fontSize: "15px", fontWeight: 600, color: "var(--color-vast)" }}>{p.name}</div>
+                    <div style={{ display: "flex", alignItems: "center", gap: "10px", marginTop: "4px" }}>
+                      <span style={{ display: "flex", alignItems: "center", gap: "4px", fontSize: "12px", color: "var(--color-neutral-500)" }}>
+                        <Shield size={12} weight="bold" />
+                        <span style={{ textTransform: "capitalize" }}>{p.mode}</span>
+                      </span>
+                      <span style={{ display: "flex", alignItems: "center", gap: "4px", fontSize: "12px", color: "var(--color-neutral-500)" }}>
+                        <Clock size={12} weight="bold" />
+                        {p.duration_minutes}m
+                      </span>
+                      <span style={{ fontSize: "12px", color: "var(--color-neutral-500)" }}>
+                        {p.mode === "blocklist"
+                          ? p.blocklist.length > 0
+                            ? `${p.blocklist.length} site${p.blocklist.length === 1 ? "" : "s"}`
+                            : "Uses current blocklist"
+                          : "Everything"}
+                      </span>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={startingId !== null}
+                      onClick={() => handleStart(p)}
+                      aria-label={`Start preset ${p.name}`}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "5px",
+                        padding: "6px 12px",
+                        fontSize: "12px",
+                        fontWeight: 600,
+                        fontFamily: "var(--font-sans)",
+                        background: p.mode === "lockdown" ? "var(--color-pulse)" : "var(--color-fathom)",
+                        color: "var(--color-lumen)",
+                        border: "none",
+                        borderRadius: "var(--radius-pill)",
+                        cursor: startingId ? "not-allowed" : "pointer",
+                        opacity: startingId && startingId !== p.id ? 0.6 : 1,
+                      }}
+                      onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.opacity = "0.9")}
+                      onMouseLeave={(e) => ((e.currentTarget as HTMLElement).style.opacity = "1")}
+                    >
+                      <Play size={11} weight="bold" />
+                      {startingId === p.id ? "Starting…" : "Start"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-icon-danger"
+                      disabled={startingId !== null}
+                      onClick={() => handleDelete(p)}
+                      style={{
+                        background: "none",
+                        border: "none",
+                        cursor: startingId ? "not-allowed" : "pointer",
+                        minWidth: "32px",
+                        minHeight: "32px",
+                        padding: "4px",
+                        borderRadius: "var(--radius-control)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flexShrink: 0,
+                      }}
+                      aria-label={`Delete preset ${p.name}`}
+                    >
+                      <Trash size={15} weight="bold" />
+                    </button>
+                  </div>
                 </div>
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  disabled={startingId !== null}
-                  onClick={() => handleStart(p)}
-                  aria-label={`Start preset ${p.name}`}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "5px",
-                    padding: "6px 12px",
-                    fontSize: "12px",
-                    fontWeight: 600,
-                    fontFamily: "var(--font-sans)",
-                    background: p.mode === "lockdown" ? "var(--color-pulse)" : "var(--color-fathom)",
-                    color: "var(--color-lumen)",
-                    border: "none",
-                    borderRadius: "var(--radius-pill)",
-                    cursor: startingId ? "not-allowed" : "pointer",
-                    opacity: startingId && startingId !== p.id ? 0.6 : 1,
-                  }}
-                  onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.opacity = "0.9")}
-                  onMouseLeave={(e) => ((e.currentTarget as HTMLElement).style.opacity = "1")}
-                >
-                  <Play size={11} weight="bold" />
-                  {startingId === p.id ? "Starting…" : "Start"}
-                </button>
-                <button
-                  type="button"
-                  className="btn-icon-danger"
-                  disabled={startingId !== null}
-                  onClick={() => handleDelete(p)}
-                  style={{
-                    background: "none",
-                    border: "none",
-                    cursor: startingId ? "not-allowed" : "pointer",
-                    padding: "4px",
-                    borderRadius: "var(--radius-control)",
-                    display: "flex",
-                    alignItems: "center",
-                    flexShrink: 0,
-                  }}
-                  aria-label={`Delete preset ${p.name}`}
-                >
-                  <Trash size={15} weight="bold" />
-                </button>
-              </div>
-            </div>
+            ))}
           </div>
-        ))}
-      </div>
 
-      {presets.length === 0 && !showForm && (
-          <div style={{ textAlign: "center", padding: "36px 0", color: "var(--color-neutral-400)", fontSize: "13px" }}>
-          No presets yet. Create one to quickly launch your favourite session setup.
-        </div>
+          {presets.length === 0 && !showForm && (
+            <ListEmpty message="No presets yet. Create one to quickly launch your favourite session setup." />
+          )}
+        </>
       )}
     </div>
   );

@@ -1,8 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { CheckCircle } from "@phosphor-icons/react/CheckCircle";
 import { SpinnerGap } from "@phosphor-icons/react/SpinnerGap";
 import { WarningCircle } from "@phosphor-icons/react/WarningCircle";
 import { ipc, AppSettings, ExtensionBridgeStatus } from "../lib/ipc";
+import { ListLoadError, ListLoading, useLoadState } from "../components/LoadState";
 
 function Toggle({
   checked,
@@ -92,41 +93,28 @@ function SettingRow({
 
 export default function Settings() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [bridgeStatus, setBridgeStatus] = useState<ExtensionBridgeStatus | null>(null);
   const [bridgeLoading, setBridgeLoading] = useState(true);
   const [repairing, setRepairing] = useState(false);
   const [repairError, setRepairError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const { phase, loadError, runLoad, retryLoad } = useLoadState(setSaveError);
 
-  useEffect(() => {
-    let mounted = true;
-    ipc
-      .getSettings()
-      .then((s) => {
-        if (mounted) setSettings(s);
-      })
-      .catch((err) => {
-        console.error(err);
-        if (mounted) {
-          setLoadError(
-            err instanceof Error ? err.message : "Service not running or unreachable"
-          );
-        }
-      });
-
+  const checkBridge = useCallback(() => {
+    setBridgeLoading(true);
     ipc
       .checkExtensionBridge()
       .then((status) => {
-        if (mounted) {
+        if (mountedRef.current) {
           setBridgeStatus(status);
           setBridgeLoading(false);
         }
       })
       .catch((err) => {
         console.error(err);
-        if (mounted) {
+        if (mountedRef.current) {
           setBridgeStatus({
             linked: false,
             manifest_path: null,
@@ -136,11 +124,17 @@ export default function Settings() {
           setBridgeLoading(false);
         }
       });
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void runLoad(() => ipc.getSettings(), setSettings, "Service not running or unreachable");
+    checkBridge();
 
     return () => {
-      mounted = false;
+      mountedRef.current = false;
     };
-  }, []);
+  }, [checkBridge, runLoad]);
 
   const toggleSetting = async (key: keyof AppSettings) => {
     if (!settings || saving) return;
@@ -184,24 +178,19 @@ export default function Settings() {
       </div>
 
       {settings === null ? (
-        loadError ? (
-          <div
-            role="alert"
-            style={{
-              padding: "10px 12px",
-              background: "var(--color-error-bg)",
-              border: "1px solid var(--color-error-border)",
-              borderRadius: "var(--radius-control)",
-              fontSize: "12px",
-              color: "var(--color-error-text)",
-              marginBottom: "12px",
-            }}
-          >
-            {loadError}
-          </div>
-        ) : (
-          <div style={{ color: "var(--color-neutral-400)", fontSize: "13px", marginBottom: "12px" }}>Loading…</div>
-        )
+        <div style={{ marginBottom: "12px" }}>
+          {phase === "error" ? (
+            <ListLoadError
+              message={loadError ?? "Service not running or unreachable"}
+              onRetry={() => {
+                checkBridge();
+                retryLoad(() => ipc.getSettings(), setSettings, "Service not running or unreachable");
+              }}
+            />
+          ) : (
+            <ListLoading />
+          )}
+        </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginBottom: "12px" }}>
           <SettingRow

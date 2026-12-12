@@ -18,16 +18,16 @@ const navItems = [
   { path: "/settings", label: "Settings", icon: <Gear size={18} weight="bold" /> },
 ];
 
-function Topbar() {
+export function Topbar() {
   const location = useLocation();
   return (
     <div
       style={{
         background: "var(--color-vast)",
         display: "flex",
-        alignItems: "stretch",
-        padding: "0 8px",
+        flexDirection: "column",
         flexShrink: 0,
+        width: "100%",
       }}
     >
       {/* Logo */}
@@ -36,15 +36,14 @@ function Topbar() {
           display: "flex",
           alignItems: "center",
           gap: "6px",
-          padding: "10px 10px 10px 4px",
-          borderRight: "1px solid rgba(255,255,235,0.1)",
-          marginRight: "4px",
+          padding: "8px 12px 6px",
+          borderBottom: "1px solid rgba(255,255,235,0.1)",
         }}
       >
         <div
           style={{
-            width: "22px",
-            height: "22px",
+            width: "20px",
+            height: "20px",
             borderRadius: "var(--radius-control)",
             background: "var(--color-dawn)",
             display: "flex",
@@ -53,7 +52,7 @@ function Topbar() {
             flexShrink: 0,
           }}
         >
-          <Shield size={13} weight="bold" color="var(--color-vast)" />
+          <Shield size={12} weight="bold" color="var(--color-vast)" />
         </div>
         <span
           style={{
@@ -72,7 +71,15 @@ function Topbar() {
       {/* Nav items */}
       <nav
         className="top-nav"
-        style={{ display: "flex", flex: 1, minWidth: 0, alignItems: "stretch", gap: "2px", padding: "6px 0" }}
+        aria-label="Primary"
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(6, minmax(0, 1fr))",
+          width: "100%",
+          alignItems: "stretch",
+          gap: "2px",
+          padding: "5px 6px 6px",
+        }}
       >
         {navItems.map((item) => {
           const isActive = location.pathname === item.path;
@@ -88,16 +95,17 @@ function Topbar() {
                 alignItems: "center",
                 justifyContent: "center",
                 gap: "2px",
-                padding: "4px 8px",
+                padding: "4px 2px",
                 borderRadius: "var(--radius-control)",
                 fontSize: "10px",
                 fontWeight: isActive ? 600 : 400,
                 textDecoration: "none",
-                minWidth: item.label === "Schedule" ? "66px" : "50px",
+                minWidth: 0,
+                minHeight: "40px",
               }}
             >
               {item.icon}
-              <span style={{ fontSize: "9px", letterSpacing: "0.2px" }}>{item.label}</span>
+              <span style={{ fontSize: "9px", letterSpacing: "0.2px", whiteSpace: "nowrap" }}>{item.label}</span>
             </Link>
           );
         })}

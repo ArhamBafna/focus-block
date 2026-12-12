@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ClockCounterClockwise } from "@phosphor-icons/react/ClockCounterClockwise";
 import { ipc, Session } from "../lib/ipc";
+import { ListEmpty, ListLoadError, ListLoading, useLoadState } from "../components/LoadState";
 
 function formatDuration(sec: number) {
   if (sec < 3600) return `${Math.round(sec / 60)}m`;
@@ -23,24 +24,31 @@ export default function History() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [isClearing, setIsClearing] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { phase, loadError, runLoad, retryLoad } = useLoadState(setError);
+
+  const loadHistory = useCallback(
+    () =>
+      runLoad(
+        () => ipc.listHistory(20),
+        (res) => setSessions(Array.isArray(res) ? res : []),
+        "Could not load session history.",
+      ),
+    [runLoad],
+  );
 
   useEffect(() => {
-    void ipc
-      .listHistory(20)
-      .then((res) => setSessions(Array.isArray(res) ? res : []))
-      .catch((err) => {
-        console.error(err);
-        setSessions([]);
-      });
-  }, []);
+    void loadHistory();
+  }, [loadHistory]);
 
   async function handleClearHistory() {
     setIsClearing(true);
+    setError(null);
     try {
       await ipc.clearHistory();
       setSessions([]);
-    } catch (error) {
-      console.error(error);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not clear history.");
     } finally {
       setIsClearing(false);
     }
@@ -68,16 +76,17 @@ export default function History() {
               event.currentTarget.style.color = sessions.length === 0 ? "var(--color-text-disabled)" : "var(--color-error-text)";
               event.currentTarget.style.borderColor = sessions.length === 0 ? "var(--color-lumen-dark)" : "var(--color-error-border)";
             }}
-            disabled={isClearing || sessions.length === 0}
+            disabled={phase !== "ready" || isClearing || sessions.length === 0}
             style={{
               border: "1px solid var(--color-error-border)",
               background: "transparent",
-              color: sessions.length === 0 ? "var(--color-text-disabled)" : "var(--color-error-text)",
+              color: phase !== "ready" || sessions.length === 0 ? "var(--color-text-disabled)" : "var(--color-error-text)",
               borderRadius: "var(--radius-control)",
               padding: "6px 10px",
+              minHeight: "32px",
               fontSize: "11px",
               fontWeight: 600,
-              cursor: sessions.length === 0 ? "not-allowed" : "pointer",
+              cursor: phase !== "ready" || sessions.length === 0 ? "not-allowed" : "pointer",
               transition: "background 0.15s ease, color 0.15s ease, border-color 0.15s ease",
             }}
           >
@@ -89,49 +98,81 @@ export default function History() {
         </p>
       </div>
 
+      {error && (
+        <div
+          role="alert"
+          style={{
+            marginBottom: "12px",
+            padding: "8px 12px",
+            background: "var(--color-error-bg)",
+            border: "1px solid var(--color-error-border)",
+            borderRadius: "var(--radius-control)",
+            fontSize: "12px",
+            color: "var(--color-error-text)",
+          }}
+        >
+          {error}
+        </div>
+      )}
+
       <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxHeight: "420px", overflowY: "auto" }}>
-        {sessions.map((session) => (
-          <div
-            key={session.id}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "10px 12px",
-              background: "var(--color-surface)",
-              border: "1px solid var(--color-lumen-dark)",
-              borderRadius: "var(--radius-card)",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-              <div style={{ width: "30px", height: "30px", borderRadius: "var(--radius-control)", background: statusBg(session.status), display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                <ClockCounterClockwise size={14} weight="bold" color={statusColor(session.status)} />
-              </div>
-              <div>
-                <div style={{ fontSize: "13px", fontWeight: 600, color: "var(--color-vast)", textTransform: "capitalize" }}>
-                  {session.mode} Session
+        {phase === "loading" ? (
+          <ListLoading />
+        ) : phase === "error" ? (
+          <ListLoadError
+            message={loadError ?? "Could not load session history."}
+            onRetry={() =>
+              retryLoad(
+                () => ipc.listHistory(20),
+                (res) => setSessions(Array.isArray(res) ? res : []),
+                "Could not load session history.",
+              )
+            }
+          />
+        ) : (
+          <>
+            {sessions.map((session) => (
+              <div
+                key={session.id}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  padding: "10px 12px",
+                  background: "var(--color-surface)",
+                  border: "1px solid var(--color-lumen-dark)",
+                  borderRadius: "var(--radius-card)",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                  <div style={{ width: "30px", height: "30px", borderRadius: "var(--radius-control)", background: statusBg(session.status), display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                    <ClockCounterClockwise size={14} weight="bold" color={statusColor(session.status)} />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: "13px", fontWeight: 600, color: "var(--color-vast)", textTransform: "capitalize" }}>
+                      {session.mode} Session
+                    </div>
+                    <div style={{ fontSize: "11px", color: "var(--color-neutral-500)", marginTop: "2px" }}>
+                      {new Date(session.started_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                    </div>
+                  </div>
                 </div>
-                <div style={{ fontSize: "11px", color: "var(--color-neutral-500)", marginTop: "2px" }}>
-                  {new Date(session.started_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+
+                <div style={{ textAlign: "right" }}>
+                  <span style={{ display: "inline-block", padding: "2px 8px", borderRadius: "var(--radius-pill)", fontSize: "11px", fontWeight: 600, color: statusColor(session.status), background: statusBg(session.status), textTransform: "capitalize", marginBottom: "3px" }}>
+                    {session.status}
+                  </span>
+                  <div style={{ fontSize: "11px", color: "var(--color-neutral-400)" }}>
+                    {formatDuration(session.planned_duration_sec)} planned
+                  </div>
                 </div>
               </div>
-            </div>
+            ))}
 
-            <div style={{ textAlign: "right" }}>
-              <span style={{ display: "inline-block", padding: "2px 8px", borderRadius: "var(--radius-pill)", fontSize: "11px", fontWeight: 600, color: statusColor(session.status), background: statusBg(session.status), textTransform: "capitalize", marginBottom: "3px" }}>
-                {session.status}
-              </span>
-              <div style={{ fontSize: "11px", color: "var(--color-neutral-400)" }}>
-                {formatDuration(session.planned_duration_sec)} planned
-              </div>
-            </div>
-          </div>
-        ))}
-
-        {sessions.length === 0 && (
-          <div style={{ textAlign: "center", padding: "48px 0", color: "var(--color-neutral-400)", fontSize: "13px" }}>
-            No sessions yet. Start your first focus session.
-          </div>
+            {sessions.length === 0 && (
+              <ListEmpty message="No sessions yet. Start your first focus session." padding="48px 0" />
+            )}
+          </>
         )}
       </div>
 

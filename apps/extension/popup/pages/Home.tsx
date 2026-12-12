@@ -34,6 +34,28 @@ const warningBannerStyle: React.CSSProperties = {
   textAlign: "left",
 };
 
+export function ModeDescription({ mode }: { mode: "blocklist" | "lockdown" | null }) {
+  return (
+    <p
+      style={{
+        fontSize: "14px",
+        color: "var(--color-neutral-500)",
+        margin: "16px 0 0",
+        width: "100%",
+        maxWidth: "320px",
+        lineHeight: 1.45,
+        minHeight: "41px",
+      }}
+    >
+      {mode === "blocklist"
+        ? "block sites in blocked list for a set time"
+        : mode === "lockdown"
+          ? "block all sites except those in allow list for a set time"
+          : "hover over button for details"}
+    </p>
+  );
+}
+
 export default function Home() {
   // Last-known-good status. Kept during transient failures so an active
   // session keeps rendering instead of snapping to a fake idle state.
@@ -156,7 +178,7 @@ export default function Home() {
     return (
       <div
         style={{
-          height: "440px",
+          minHeight: "430px",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -173,7 +195,7 @@ export default function Home() {
     return (
       <div
         style={{
-          height: "440px",
+          minHeight: "430px",
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
@@ -268,7 +290,7 @@ export default function Home() {
   return (
     <div
       style={{
-        height: "440px",
+        minHeight: "430px",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
@@ -576,22 +598,7 @@ export default function Home() {
               lockdown
             </button>
           </div>
-          <p
-            style={{
-              fontSize: "14px",
-              color: "var(--color-neutral-500)",
-              margin: "16px 0 0",
-              width: "100%",
-              maxWidth: "320px",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {hoveredSessionMode === "blocklist"
-              ? "block sites in blocked list for a set time"
-              : hoveredSessionMode === "lockdown"
-                ? "block all sites except those in allow list for a set time"
-                : "hover over button for details"}
-          </p>
+          <ModeDescription mode={hoveredSessionMode} />
         </>
       )}
     </div>

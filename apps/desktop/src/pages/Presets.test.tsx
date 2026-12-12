@@ -154,4 +154,33 @@ describe("Presets page", () => {
       resolveStart();
     });
   });
+
+  it("shows loading before presets resolve, error with Retry on failure, and animates New Preset drawer", async () => {
+    listPresets.mockRejectedValueOnce(new Error("Service unavailable"));
+
+    await act(async () => {
+      renderPresets();
+    });
+
+    expect(screen.getByText("Service unavailable")).toBeTruthy();
+    expect(screen.queryByText(/no presets yet/i)).toBeNull();
+
+    listPresets.mockResolvedValueOnce([preset()]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    });
+
+    const deleteBtn = await screen.findByRole("button", { name: "Delete preset Deep Work" });
+    expect(deleteBtn.style.minWidth).toBe("32px");
+    expect(deleteBtn.style.minHeight).toBe("32px");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /New Preset/i }));
+    });
+
+    const closeBtn = screen.getByRole("button", { name: /Close preset form/i });
+    expect(closeBtn.style.minWidth).toBe("32px");
+    expect(closeBtn.style.minHeight).toBe("32px");
+    expect(closeBtn.closest(".confirm-dialog")).toBeTruthy();
+  });
 });

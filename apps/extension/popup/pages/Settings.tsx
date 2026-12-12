@@ -1,8 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
 import { CheckCircle, SpinnerGap, WarningCircle } from "@phosphor-icons/react";
 
 import { ipc, AppSettings, APP_VERSION } from "../lib/ipc";
+import { ListLoadError, ListLoading, useLoadState } from "../components/LoadState";
 
 function Toggle({ checked, onChange }: { checked: boolean; onChange: () => void }) {
   return (
@@ -90,29 +91,29 @@ export default function Settings() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [desktopConnected, setDesktopConnected] = useState<boolean | null>(null);
+  const mountedRef = useRef(true);
+  const { phase, loadError, runLoad, retryLoad } = useLoadState(setError);
 
-  useEffect(() => {
-    let mounted = true;
-    ipc
-      .getSettings()
-      .then((s) => {
-        if (mounted) setSettings(s);
-      })
-      .catch(console.error);
-
+  const checkDesktopLink = useCallback(() => {
     ipc
       .checkNativePolicy()
       .then((connected) => {
-        if (mounted) setDesktopConnected(connected);
+        if (mountedRef.current) setDesktopConnected(connected);
       })
       .catch(() => {
-        if (mounted) setDesktopConnected(false);
+        if (mountedRef.current) setDesktopConnected(false);
       });
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void runLoad(() => ipc.getSettings(), setSettings, "Could not load settings.");
+    checkDesktopLink();
 
     return () => {
-      mounted = false;
+      mountedRef.current = false;
     };
-  }, []);
+  }, [checkDesktopLink, runLoad]);
 
   // One generic saver keyed by setting name. Only one save runs at a time;
   // failures surface inline instead of a browser-native dialog.
@@ -167,7 +168,17 @@ export default function Settings() {
       </div>
 
       {settings === null ? (
-        <div style={{ color: "var(--color-neutral-400)", fontSize: "13px" }}>Loading…</div>
+        phase === "error" ? (
+          <ListLoadError
+            message={loadError ?? "Could not load settings."}
+            onRetry={() => {
+              checkDesktopLink();
+              retryLoad(() => ipc.getSettings(), setSettings, "Could not load settings.");
+            }}
+          />
+        ) : (
+          <ListLoading />
+        )
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
           {error && (

@@ -1,7 +1,8 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { ipc, AppBlockEntry, AppBlockTarget, DomainEntry } from "../lib/ipc";
 import { useServiceStatus } from "../components/ServiceStatusProvider";
 import { ServiceStatusNotice } from "../components/ServiceStatusNotice";
+import { ListEmpty, ListLoadError, ListLoading, useLoadState } from "../components/LoadState";
 import { File } from "@phosphor-icons/react/File";
 import { Plus } from "@phosphor-icons/react/Plus";
 import { SpinnerGap } from "@phosphor-icons/react/SpinnerGap";
@@ -29,7 +30,6 @@ export default function Blocklists() {
   const [newDomain, setNewDomain] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [appTargets, setAppTargets] = useState<AppBlockEntry[]>([]);
-  const [appsLoading, setAppsLoading] = useState(true);
   const [appActionLoading, setAppActionLoading] = useState(false);
   const [storeApps, setStoreApps] = useState<StoreApp[]>([]);
   const [storeAppsLoading, setStoreAppsLoading] = useState(false);
@@ -42,41 +42,44 @@ export default function Blocklists() {
 
   const sessionActive = !unreachable && Boolean(status?.active_session);
 
-  const fetchDomains = async () => {
-    try {
-      const list = await ipc.listBlocklist();
-      setDomains(Array.isArray(list) ? list : []);
-    } catch (e) {
-      console.error(e);
-      setDomains([]);
-    }
-  };
+  const domainsLoad = useLoadState(setError);
+  const handleAppsRefreshError = useCallback((text: string) => {
+    setAppNotice({ tone: "error", text });
+  }, []);
+  const appsLoad = useLoadState(handleAppsRefreshError);
 
-  const fetchAppTargets = async () => {
-    setAppsLoading(true);
-    try {
-      const res = await ipc.listAppBlockTargets();
-      setAppTargets(Array.isArray(res?.targets) ? res.targets : []);
-    } catch (e: any) {
-      setAppNotice({ tone: "error", text: e?.message || "Could not load app targets." });
-      setAppTargets([]);
-    } finally {
-      setAppsLoading(false);
-    }
-  };
+  const loadDomains = useCallback(
+    () =>
+      domainsLoad.runLoad(
+        () => ipc.listBlocklist(),
+        (list) => setDomains(Array.isArray(list) ? list : []),
+        "Could not load blocklist.",
+      ),
+    [domainsLoad.runLoad],
+  );
+
+  const loadAppTargets = useCallback(
+    () =>
+      appsLoad.runLoad(
+        () => ipc.listAppBlockTargets(),
+        (res) => setAppTargets(Array.isArray(res?.targets) ? res.targets : []),
+        "Could not load app targets.",
+      ),
+    [appsLoad.runLoad],
+  );
 
   useEffect(() => {
-    void fetchDomains();
-    void fetchAppTargets();
-  }, []);
+    void loadDomains();
+    void loadAppTargets();
+  }, [loadDomains, loadAppTargets]);
 
   useEffect(() => {
     if (wasUnreachableRef.current && !unreachable) {
-      void fetchDomains();
-      void fetchAppTargets();
+      void loadDomains();
+      void loadAppTargets();
     }
     wasUnreachableRef.current = unreachable;
-  }, [unreachable]);
+  }, [unreachable, loadDomains, loadAppTargets]);
 
   const handleToggleApp = async (app: DiscoveredApp) => {
     const match = appTargets.find((entry) => {
@@ -114,7 +117,7 @@ export default function Blocklists() {
     try {
       await ipc.addBlocklist(newDomain);
       setNewDomain("");
-      fetchDomains();
+      void loadDomains();
     } catch (e: any) {
       setError(e?.message || String(e));
     }
@@ -299,63 +302,75 @@ export default function Blocklists() {
 
       {/* Domain list */}
       <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxHeight: "340px", overflowY: "auto" }}>
-        {domains.map((d) => (
-          <div
-            key={d.id}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "10px 12px",
-              background: "var(--color-surface)",
-              border: "1px solid var(--color-lumen-dark)",
-              borderRadius: "var(--radius-card)",
-            }}
-          >
-            <span style={{ fontSize: "13px", fontWeight: 500, color: "var(--color-vast)" }}>
-              {d.domain}
-            </span>
-            <button
-              type="button"
-              className="btn-icon-danger"
-              aria-label={`Remove ${d.domain}`}
-              title={sessionActive ? "Cannot remove blocked sites while a focus session is active" : `Remove ${d.domain}`}
-              disabled={sessionActive}
-              onClick={async () => {
-                if (sessionActive) return;
-                try {
-                  await ipc.removeBlocklist(d.id);
-                  fetchDomains();
-                } catch (e: any) {
-                  setError(e?.message || String(e));
-                }
-              }}
-              style={{
-                background: "none",
-                border: "none",
-                cursor: sessionActive ? "not-allowed" : "pointer",
-                padding: "4px",
-                borderRadius: "var(--radius-control)",
-                display: "flex",
-                alignItems: "center",
-                opacity: sessionActive ? 0.45 : 1,
-              }}
-            >
-              <Trash size={14} weight="bold" />
-            </button>
-          </div>
-        ))}
-        {domains.length === 0 && (
-          <div
-            style={{
-              textAlign: "center",
-              padding: "36px 0",
-              color: "var(--color-neutral-400)",
-              fontSize: "13px",
-            }}
-          >
-            No domains yet. Add one above.
-          </div>
+        {domainsLoad.phase === "loading" ? (
+          <ListLoading />
+        ) : domainsLoad.phase === "error" ? (
+          <ListLoadError
+            message={domainsLoad.loadError ?? "Could not load blocklist."}
+            onRetry={() =>
+              domainsLoad.retryLoad(
+                () => ipc.listBlocklist(),
+                (list) => setDomains(Array.isArray(list) ? list : []),
+                "Could not load blocklist.",
+              )
+            }
+          />
+        ) : (
+          <>
+            {domains.map((d) => (
+              <div
+                key={d.id}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  padding: "10px 12px",
+                  background: "var(--color-surface)",
+                  border: "1px solid var(--color-lumen-dark)",
+                  borderRadius: "var(--radius-card)",
+                }}
+              >
+                <span style={{ fontSize: "13px", fontWeight: 500, color: "var(--color-vast)", overflowWrap: "anywhere" }}>
+                  {d.domain}
+                </span>
+                <button
+                  type="button"
+                  className="btn-icon-danger"
+                  aria-label={`Remove ${d.domain}`}
+                  title={sessionActive ? "Cannot remove blocked sites while a focus session is active" : `Remove ${d.domain}`}
+                  disabled={sessionActive}
+                  onClick={async () => {
+                    if (sessionActive) return;
+                    try {
+                      await ipc.removeBlocklist(d.id);
+                      void loadDomains();
+                    } catch (e: any) {
+                      setError(e?.message || String(e));
+                    }
+                  }}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    cursor: sessionActive ? "not-allowed" : "pointer",
+                    minWidth: "32px",
+                    minHeight: "32px",
+                    padding: "4px",
+                    borderRadius: "var(--radius-control)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                    opacity: sessionActive ? 0.45 : 1,
+                  }}
+                >
+                  <Trash size={14} weight="bold" />
+                </button>
+              </div>
+            ))}
+            {domains.length === 0 && (
+              <ListEmpty message="No domains yet. Add one above." />
+            )}
+          </>
         )}
       </div>
 
@@ -438,10 +453,19 @@ export default function Blocklists() {
           </div>
         )}
 
-        {appsLoading ? (
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "24px 0", color: "var(--color-neutral-500)", fontSize: "14px" }}>
-            <SpinnerGap size={17} weight="bold" className="animate-spin" /> Loading app targets…
-          </div>
+        {appsLoad.phase === "loading" ? (
+          <ListLoading label="Loading app targets…" />
+        ) : appsLoad.phase === "error" ? (
+          <ListLoadError
+            message={appsLoad.loadError ?? "Could not load app targets."}
+            onRetry={() =>
+              appsLoad.retryLoad(
+                () => ipc.listAppBlockTargets(),
+                (res) => setAppTargets(Array.isArray(res?.targets) ? res.targets : []),
+                "Could not load app targets.",
+              )
+            }
+          />
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
             {appTargets.map((entry) => {
@@ -453,16 +477,18 @@ export default function Blocklists() {
                     <div style={{ fontSize: "12px", color: "var(--color-neutral-500)", marginBottom: "2px" }}>{details.label}</div>
                     <div style={{ fontSize: "13px", fontWeight: 500, color: "var(--color-vast)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={details.value}>{details.value}</div>
                   </div>
-                  <button type="button" className="btn-icon-danger" onClick={() => removeAppTarget(entry.id)} disabled={appActionLoading} aria-label={`Remove ${details.label}`} style={{ background: "none", border: "none", cursor: "pointer", padding: "4px", borderRadius: "var(--radius-control)", display: "flex", alignItems: "center" }}>
+                  <button type="button" className="btn-icon-danger" onClick={() => removeAppTarget(entry.id)} disabled={appActionLoading} aria-label={`Remove ${details.label}`} style={{ background: "none", border: "none", cursor: "pointer", minWidth: "32px", minHeight: "32px", padding: "4px", borderRadius: "var(--radius-control)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
                     <Trash size={16} weight="bold" />
                   </button>
                 </div>
               );
             })}
             {appTargets.length === 0 && (
-              <div style={{ textAlign: "center", padding: "30px 0", color: "var(--color-neutral-400)", fontSize: "14px" }}>
-                No applications blocked yet. Click "Add Apps" or select an .exe or Microsoft Store app above.
-              </div>
+              <ListEmpty
+                message='No applications blocked yet. Click "Add Apps" or select an .exe or Microsoft Store app above.'
+                padding="30px 0"
+                fontSize="14px"
+              />
             )}
           </div>
         )}

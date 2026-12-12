@@ -112,4 +112,38 @@ describe("Blocklists session guard and unreachable state", () => {
     expect(await screen.findByText("news.com")).toBeTruthy();
     expect(vi.mocked(ipc.getStatusSafe).mock.calls.length).toBeGreaterThanOrEqual(2);
   });
+
+  it("shows loading before initial load resolves and never flashes empty state", async () => {
+    let resolveList!: (rows: { id: number; domain: string }[]) => void;
+    vi.mocked(ipc.getStatusSafe).mockResolvedValue({ ok: true, data: status(false) });
+    vi.mocked(ipc.listBlocklist).mockImplementation(
+      () => new Promise((resolve) => { resolveList = resolve; }),
+    );
+
+    renderBlocklists();
+
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(screen.getByText("Loading app targets…")).toBeTruthy();
+    expect(screen.queryByText(/no domains yet/i)).toBeNull();
+
+    resolveList([]);
+    expect(await screen.findByText(/no domains yet/i)).toBeTruthy();
+  });
+
+  it("shows an error state with Retry when initial listBlocklist fails and recovers on Retry", async () => {
+    vi.mocked(ipc.getStatusSafe).mockResolvedValue({ ok: true, data: status(false) });
+    vi.mocked(ipc.listBlocklist).mockRejectedValueOnce(new Error("Database offline"));
+
+    renderBlocklists();
+
+    expect(await screen.findByText("Database offline")).toBeTruthy();
+    expect(screen.queryByText(/no domains yet/i)).toBeNull();
+
+    vi.mocked(ipc.listBlocklist).mockResolvedValueOnce([{ id: 9, domain: "reddit.com" }]);
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+
+    const removeBtn = await screen.findByRole("button", { name: /remove reddit\.com/i });
+    expect(removeBtn.style.minWidth).toBe("32px");
+    expect(removeBtn.style.minHeight).toBe("32px");
+  });
 });

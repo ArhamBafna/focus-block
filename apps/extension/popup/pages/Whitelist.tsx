@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ipc,
   DomainEntry,
@@ -7,6 +7,7 @@ import {
   TemporaryAllowUnit,
 } from "../lib/ipc";
 import { Clock, Plus, Trash } from "@phosphor-icons/react";
+import { ListEmpty, ListLoadError, ListLoading, useLoadState } from "../components/LoadState";
 
 export function shouldRefreshWhitelistOnStorageChange(
   changes: Record<string, unknown>,
@@ -63,11 +64,131 @@ const removeButtonStyle = {
   background: "none",
   border: "none",
   cursor: "pointer",
+  minWidth: "32px",
+  minHeight: "32px",
   padding: "4px",
   borderRadius: "var(--radius-control)",
   display: "flex",
   alignItems: "center",
+  justifyContent: "center",
+  flexShrink: 0,
 };
+
+export function TemporaryAllowModal({
+  step,
+  attempt,
+  waitRemainingSec,
+  domain,
+  durationValue,
+  durationUnit,
+  reason,
+  error,
+  submitting,
+  onDomainChange,
+  onDurationValueChange,
+  onDurationUnitChange,
+  onReasonChange,
+  onCancel,
+  onSubmit,
+}: {
+  step: "wait" | "form";
+  attempt: TemporaryAllowPrepareResult;
+  waitRemainingSec: number;
+  domain: string;
+  durationValue: number;
+  durationUnit: TemporaryAllowUnit;
+  reason: string;
+  error: string | null;
+  submitting: boolean;
+  onDomainChange: (value: string) => void;
+  onDurationValueChange: (value: number) => void;
+  onDurationUnitChange: (value: TemporaryAllowUnit) => void;
+  onReasonChange: (value: string) => void;
+  onCancel: () => void;
+  onSubmit: (e: React.FormEvent) => void;
+}) {
+  return (
+    <div
+      className="confirm-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="temporary-allow-title"
+      style={{ position: "fixed", inset: 0, zIndex: 10, display: "flex", alignItems: "center", justifyContent: "center", padding: "20px", background: "rgba(26, 26, 26, 0.32)" }}
+    >
+      {step === "wait" ? (
+        <div className="confirm-dialog" style={{ width: "100%", maxWidth: "310px", padding: "18px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-card)", boxShadow: "0 12px 32px rgba(0, 0, 0, 0.2)", textAlign: "center" }}>
+          <h2 id="temporary-allow-title" style={{ margin: 0, fontFamily: "var(--font-serif)", fontSize: "18px", color: "var(--color-vast)" }}>
+            Temporary Allow ({attempt.used_count + 1} of {attempt.max_count})
+          </h2>
+          <p style={{ margin: "8px 0 14px", fontSize: "12px", color: "var(--color-neutral-500)", lineHeight: 1.45 }}>
+            Wait before granting a temporary exception. Closing this popup resets the wait.
+          </p>
+          <div style={{ fontSize: "36px", fontWeight: 700, color: "var(--color-fathom)", fontVariantNumeric: "tabular-nums", margin: "8px 0 14px" }}>
+            {waitRemainingSec}s
+          </div>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+            <button type="button" onClick={onCancel} style={{ ...addButtonStyle, background: "var(--color-neutral-100)", color: "var(--color-vast)" }}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <form className="confirm-dialog" onSubmit={onSubmit} style={{ width: "100%", maxWidth: "310px", padding: "18px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-card)", boxShadow: "0 12px 32px rgba(0, 0, 0, 0.2)" }}>
+          <h2 id="temporary-allow-title" style={{ margin: 0, fontFamily: "var(--font-serif)", fontSize: "18px", color: "var(--color-vast)" }}>
+            Temporary Allow ({attempt.used_count + 1} of {attempt.max_count})
+          </h2>
+          <p style={{ margin: "6px 0 12px", fontSize: "12px", color: "var(--color-neutral-500)" }}>
+            Choose the site, how long to allow it, and why you need it.
+          </p>
+          <input
+            type="text"
+            value={domain}
+            onChange={(e) => onDomainChange(e.target.value)}
+            placeholder="e.g. github.com or *game"
+            aria-label="Temporary allow site"
+            autoFocus
+            style={{ ...inputStyle(false), width: "100%", boxSizing: "border-box", marginBottom: "10px" }}
+          />
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "10px" }}>
+            <input
+              type="number"
+              min={1}
+              max={durationUnit === "hours" ? 24 : 60}
+              step={1}
+              value={durationValue}
+              onChange={(e) => onDurationValueChange(Number(e.target.value))}
+              aria-label="Temporary allow duration"
+              style={{ width: "68px", padding: "7px 10px", borderRadius: "var(--radius-control)", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", fontSize: "14px", fontWeight: 600, color: "var(--color-vast)", textAlign: "center", fontFamily: "var(--font-sans)" }}
+            />
+            <select
+              value={durationUnit}
+              onChange={(e) => onDurationUnitChange(e.target.value as TemporaryAllowUnit)}
+              aria-label="Temporary allow duration unit"
+              style={{ flex: 1, padding: "7px 10px", borderRadius: "var(--radius-control)", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", fontSize: "13px", color: "var(--color-vast)", fontFamily: "var(--font-sans)" }}
+            >
+              <option value="seconds">seconds (1–60)</option>
+              <option value="minutes">minutes (1–60)</option>
+              <option value="hours">hours (1–24)</option>
+            </select>
+          </div>
+          <textarea
+            value={reason}
+            onChange={(e) => onReasonChange(e.target.value)}
+            placeholder="Written reason required..."
+            aria-label="Reason for temporary allow"
+            rows={3}
+            style={{ width: "100%", padding: "8px 10px", borderRadius: "var(--radius-control)", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", fontSize: "12px", color: "var(--color-vast)", fontFamily: "var(--font-sans)", resize: "none", boxSizing: "border-box" }}
+          />
+          {error && <div role="alert" style={{ marginTop: "8px", fontSize: "12px", color: "var(--color-error-text)" }}>{error}</div>}
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "14px" }}>
+            <button type="button" onClick={onCancel} style={{ ...addButtonStyle, background: "var(--color-neutral-100)", color: "var(--color-vast)" }}>Cancel</button>
+            <button type="submit" className="btn-primary" disabled={submitting} style={{ ...addButtonStyle, borderRadius: "var(--radius-pill)", opacity: submitting ? 0.65 : 1 }}>Allow Temporarily</button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
 
 export default function Whitelist() {
   const [domains, setDomains] = useState<DomainEntry[]>([]);
@@ -83,22 +204,25 @@ export default function Whitelist() {
   const [submittingTemp, setSubmittingTemp] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
-  const fetchSeqRef = useRef(0);
+  const { phase, loadError, runLoad, retryLoad } = useLoadState(setError);
 
-  const fetchDomains = async () => {
-    const seq = ++fetchSeqRef.current;
-    try {
-      const [permanent, temporary] = await Promise.all([
-        ipc.listWhitelist(),
-        ipc.listTemporaryAllows(),
-      ]);
-      if (seq !== fetchSeqRef.current) return;
-      setDomains(permanent);
-      setTemporaryAllows(temporary);
-    } catch (e) {
-      console.error(e);
-    }
-  };
+  const fetchWhitelistData = useCallback(
+    () => Promise.all([ipc.listWhitelist(), ipc.listTemporaryAllows()] as const),
+    [],
+  );
+
+  const fetchDomains = useCallback(
+    () =>
+      runLoad(
+        fetchWhitelistData,
+        ([permanent, temporary]) => {
+          setDomains(Array.isArray(permanent) ? permanent : []);
+          setTemporaryAllows(Array.isArray(temporary) ? temporary : []);
+        },
+        "Could not load allowlist.",
+      ),
+    [fetchWhitelistData, runLoad],
+  );
 
   useEffect(() => {
     void fetchDomains();
@@ -120,11 +244,10 @@ export default function Whitelist() {
 
     const interval = window.setInterval(() => setNow(Date.now()), 250);
     return () => {
-      fetchSeqRef.current += 1;
       window.clearInterval(interval);
       chrome.storage?.onChanged?.removeListener?.(onStorageChanged);
     };
-  }, []);
+  }, [fetchDomains]);
 
   useEffect(() => {
     if (tempStep === "wait" && tempAttempt && now >= tempAttempt.ready_at) {
@@ -255,135 +378,106 @@ export default function Whitelist() {
       )}
 
       {tempStep && tempAttempt && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="temporary-allow-title"
-          style={{ position: "fixed", inset: 0, zIndex: 10, display: "flex", alignItems: "center", justifyContent: "center", padding: "20px", background: "rgba(0, 0, 0, 0.35)" }}
-        >
-          {tempStep === "wait" ? (
-            <div style={{ width: "100%", maxWidth: "310px", padding: "18px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-card)", boxShadow: "0 12px 32px rgba(0, 0, 0, 0.2)", textAlign: "center" }}>
-              <h2 id="temporary-allow-title" style={{ margin: 0, fontFamily: "var(--font-serif)", fontSize: "18px", color: "var(--color-vast)" }}>
-                Temporary Allow ({tempAttempt.used_count + 1} of {tempAttempt.max_count})
-              </h2>
-              <p style={{ margin: "8px 0 14px", fontSize: "12px", color: "var(--color-neutral-500)", lineHeight: 1.45 }}>
-                Wait before granting a temporary exception. Closing this popup resets the wait.
-              </p>
-              <div style={{ fontSize: "36px", fontWeight: 700, color: "var(--color-fathom)", fontVariantNumeric: "tabular-nums", margin: "8px 0 14px" }}>
-                {waitRemainingSec}s
-              </div>
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
-                <button type="button" onClick={closeTempModal} style={{ ...addButtonStyle, background: "var(--color-neutral-100)", color: "var(--color-vast)" }}>
-                  Cancel
-                </button>
-              </div>
-            </div>
-          ) : (
-            <form onSubmit={handleTempAllow} style={{ width: "100%", maxWidth: "310px", padding: "18px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-card)", boxShadow: "0 12px 32px rgba(0, 0, 0, 0.2)" }}>
-              <h2 id="temporary-allow-title" style={{ margin: 0, fontFamily: "var(--font-serif)", fontSize: "18px", color: "var(--color-vast)" }}>
-                Temporary Allow ({tempAttempt.used_count + 1} of {tempAttempt.max_count})
-              </h2>
-              <p style={{ margin: "6px 0 12px", fontSize: "12px", color: "var(--color-neutral-500)" }}>
-                Choose the site, how long to allow it, and why you need it.
-              </p>
-              <input
-                type="text"
-                value={tempDomain}
-                onChange={(e) => { setTempDomain(e.target.value); setTempModalError(null); }}
-                placeholder="e.g. github.com or *game"
-                aria-label="Temporary allow site"
-                autoFocus
-                style={{ ...inputStyle(false), width: "100%", boxSizing: "border-box", marginBottom: "10px" }}
-              />
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "10px" }}>
-                <input
-                  type="number"
-                  min={1}
-                  max={tempDurationUnit === "hours" ? 24 : 60}
-                  step={1}
-                  value={tempDurationValue}
-                  onChange={(e) => setTempDurationValue(Number(e.target.value))}
-                  aria-label="Temporary allow duration"
-                  style={{ width: "68px", padding: "7px 10px", borderRadius: "var(--radius-control)", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", fontSize: "14px", fontWeight: 600, color: "var(--color-vast)", textAlign: "center", fontFamily: "var(--font-sans)" }}
-                />
-                <select
-                  value={tempDurationUnit}
-                  onChange={(e) => setTempDurationUnit(e.target.value as TemporaryAllowUnit)}
-                  aria-label="Temporary allow duration unit"
-                  style={{ flex: 1, padding: "7px 10px", borderRadius: "var(--radius-control)", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", fontSize: "13px", color: "var(--color-vast)", fontFamily: "var(--font-sans)" }}
-                >
-                  <option value="seconds">seconds (1–60)</option>
-                  <option value="minutes">minutes (1–60)</option>
-                  <option value="hours">hours (1–24)</option>
-                </select>
-              </div>
-              <textarea
-                value={tempReason}
-                onChange={(e) => { setTempReason(e.target.value); setTempModalError(null); }}
-                placeholder="Written reason required..."
-                aria-label="Reason for temporary allow"
-                rows={3}
-                style={{ width: "100%", padding: "8px 10px", borderRadius: "var(--radius-control)", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", fontSize: "12px", color: "var(--color-vast)", fontFamily: "var(--font-sans)", resize: "none", boxSizing: "border-box" }}
-              />
-              {tempModalError && <div role="alert" style={{ marginTop: "8px", fontSize: "12px", color: "var(--color-error-text)" }}>{tempModalError}</div>}
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "14px" }}>
-                <button type="button" onClick={closeTempModal} style={{ ...addButtonStyle, background: "var(--color-neutral-100)", color: "var(--color-vast)" }}>Cancel</button>
-                <button type="submit" className="btn-primary" disabled={submittingTemp} style={{ ...addButtonStyle, borderRadius: "var(--radius-pill)", opacity: submittingTemp ? 0.65 : 1 }}>Allow Temporarily</button>
-              </div>
-            </form>
-          )}
-        </div>
+        <TemporaryAllowModal
+          step={tempStep}
+          attempt={tempAttempt}
+          waitRemainingSec={waitRemainingSec}
+          domain={tempDomain}
+          durationValue={tempDurationValue}
+          durationUnit={tempDurationUnit}
+          reason={tempReason}
+          error={tempModalError}
+          submitting={submittingTemp}
+          onDomainChange={(value) => { setTempDomain(value); setTempModalError(null); }}
+          onDurationValueChange={setTempDurationValue}
+          onDurationUnitChange={setTempDurationUnit}
+          onReasonChange={(value) => { setTempReason(value); setTempModalError(null); }}
+          onCancel={closeTempModal}
+          onSubmit={handleTempAllow}
+        />
       )}
 
       <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxHeight: "300px", overflowY: "auto" }}>
-        {domains.length > 0 && (
+        {phase === "loading" ? (
+          <ListLoading />
+        ) : phase === "error" ? (
+          <ListLoadError
+            message={loadError ?? "Could not load allowlist."}
+            onRetry={() =>
+              retryLoad(
+                fetchWhitelistData,
+                ([permanent, temporary]) => {
+                  setDomains(Array.isArray(permanent) ? permanent : []);
+                  setTemporaryAllows(Array.isArray(temporary) ? temporary : []);
+                },
+                "Could not load allowlist.",
+              )
+            }
+          />
+        ) : (
           <>
-            <div style={{ fontSize: "11px", fontWeight: 700, color: "var(--color-neutral-500)", textTransform: "uppercase", letterSpacing: "0.5px", marginTop: "2px" }}>
-              Permanent
-            </div>
-            {domains.map((entry) => (
-              <div key={entry.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-card)" }}>
-                <span style={{ fontSize: "13px", fontWeight: 500, color: "var(--color-vast)", overflowWrap: "anywhere" }}>{entry.domain}</span>
-                <button type="button" className="btn-icon-danger" aria-label={`Remove ${entry.domain}`} onClick={async () => {
-                  setError(null);
-                  try {
-                    await ipc.removeWhitelist(entry.id);
-                    await fetchDomains();
-                  } catch (e: any) {
-                    setError(e?.message || String(e));
-                  }
-                }} style={removeButtonStyle}>
-                  <Trash size={14} weight="bold" />
-                </button>
-              </div>
-            ))}
-          </>
-        )}
-
-        {temporaryAllows.length > 0 && (
-          <>
-            <div style={{ fontSize: "11px", fontWeight: 700, color: "var(--color-neutral-500)", textTransform: "uppercase", letterSpacing: "0.5px", marginTop: "8px" }}>
-              Temporary
-            </div>
-            {temporaryAllows.map((entry) => (
-              <div key={entry.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "10px 12px", background: "var(--color-success-bg)", border: "1px solid var(--color-success-border)", borderRadius: "var(--radius-card)" }}>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
-                    <span style={{ fontSize: "13px", fontWeight: 500, color: "var(--color-vast)", overflowWrap: "anywhere" }}>{entry.domain}</span>
-                    <span style={{ padding: "2px 6px", borderRadius: "var(--radius-pill)", background: "var(--color-accent-100)", color: "var(--color-success-text)", fontSize: "9px", fontWeight: 700, letterSpacing: "0.3px" }}>TEMPORARY</span>
-                  </div>
-                  {entry.reason && (
-                    <div style={{ marginTop: "2px", fontSize: "11px", color: "var(--color-neutral-500)", overflowWrap: "anywhere" }}>
-                      {entry.reason}
-                    </div>
-                  )}
-                  <div aria-live="polite" style={{ marginTop: "3px", fontSize: "11px", color: "var(--color-success-text)" }}>{remainingTime(entry.expires_at, now)}</div>
+            {domains.length > 0 && (
+              <>
+                <div style={{ fontSize: "11px", fontWeight: 700, color: "var(--color-neutral-500)", textTransform: "uppercase", letterSpacing: "0.5px", marginTop: "2px" }}>
+                  Permanent
                 </div>
-                <button type="button" className="btn-icon-danger" aria-label={`Remove temporary allow for ${entry.domain}`} onClick={async () => { await ipc.removeTemporaryAllow(entry.id); await fetchDomains(); }} style={removeButtonStyle}>
-                  <Trash size={14} weight="bold" />
-                </button>
-              </div>
-            ))}
+                {domains.map((entry) => (
+                  <div key={entry.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-card)" }}>
+                    <span style={{ fontSize: "13px", fontWeight: 500, color: "var(--color-vast)", overflowWrap: "anywhere" }}>{entry.domain}</span>
+                    <button type="button" className="btn-icon-danger" aria-label={`Remove ${entry.domain}`} onClick={async () => {
+                      setError(null);
+                      try {
+                        await ipc.removeWhitelist(entry.id);
+                        await fetchDomains();
+                      } catch (e: any) {
+                        setError(e?.message || String(e));
+                      }
+                    }} style={removeButtonStyle}>
+                      <Trash size={14} weight="bold" />
+                    </button>
+                  </div>
+                ))}
+              </>
+            )}
+
+            {temporaryAllows.length > 0 && (
+              <>
+                <div style={{ fontSize: "11px", fontWeight: 700, color: "var(--color-neutral-500)", textTransform: "uppercase", letterSpacing: "0.5px", marginTop: "8px" }}>
+                  Temporary
+                </div>
+                {temporaryAllows.map((entry) => (
+                  <div key={entry.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "10px 12px", background: "var(--color-success-bg)", border: "1px solid var(--color-success-border)", borderRadius: "var(--radius-card)" }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+                        <span style={{ fontSize: "13px", fontWeight: 500, color: "var(--color-vast)", overflowWrap: "anywhere" }}>{entry.domain}</span>
+                        <span style={{ padding: "2px 6px", borderRadius: "var(--radius-pill)", background: "var(--color-accent-100)", color: "var(--color-success-text)", fontSize: "9px", fontWeight: 700, letterSpacing: "0.3px" }}>TEMPORARY</span>
+                      </div>
+                      {entry.reason && (
+                        <div style={{ marginTop: "2px", fontSize: "11px", color: "var(--color-neutral-500)", overflowWrap: "anywhere" }}>
+                          {entry.reason}
+                        </div>
+                      )}
+                      <div aria-live="polite" style={{ marginTop: "3px", fontSize: "11px", color: "var(--color-success-text)" }}>{remainingTime(entry.expires_at, now)}</div>
+                    </div>
+                    <button type="button" className="btn-icon-danger" aria-label={`Remove temporary allow for ${entry.domain}`} onClick={async () => {
+                      setError(null);
+                      try {
+                        await ipc.removeTemporaryAllow(entry.id);
+                        await fetchDomains();
+                      } catch (e: unknown) {
+                        setError(e instanceof Error ? e.message : String(e));
+                      }
+                    }} style={removeButtonStyle}>
+                      <Trash size={14} weight="bold" />
+                    </button>
+                  </div>
+                ))}
+              </>
+            )}
+
+            {domains.length === 0 && temporaryAllows.length === 0 && (
+              <ListEmpty message="No allowed sites yet. Add one above." />
+            )}
           </>
         )}
       </div>

@@ -148,20 +148,16 @@
   overflow: hidden;
 }
 
-/* Top navigation stays usable when six items exceed popup width. */
+/* Top navigation fits cleanly within the 380px popup width without horizontal scroll. */
 .top-nav {
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  overscroll-behavior-x: contain;
-}
-
-.top-nav::-webkit-scrollbar {
-  display: none;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  width: 100%;
+  overflow: visible;
 }
 
 .top-nav-item {
-  flex: 0 0 auto;
+  min-width: 0;
   color: var(--color-lumen);
   transition: background 0.15s ease, color 0.15s ease;
 }
@@ -200,18 +196,19 @@ button:focus-visible {
   transform: translateY(0) scale(0.98);
 }
 
-.btn-icon {
+.btn-icon,
+.btn-icon-danger {
+  min-width: 32px;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--color-neutral-400);
   transition: color 150ms ease, background-color 150ms ease;
 }
 
 .btn-icon:not(:disabled):hover {
   color: var(--color-vast);
-}
-
-.btn-icon-danger {
-  color: var(--color-neutral-400);
-  transition: color 150ms ease, background-color 150ms ease;
 }
 
 .btn-icon-danger:not(:disabled):hover {

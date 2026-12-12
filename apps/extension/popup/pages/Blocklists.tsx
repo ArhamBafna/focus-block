@@ -1,28 +1,32 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { ipc, DomainEntry } from "../lib/ipc";
 import { Trash, Plus } from "@phosphor-icons/react";
+import { ListEmpty, ListLoadError, ListLoading, useLoadState } from "../components/LoadState";
 
 export default function Blocklists() {
   const [domains, setDomains] = useState<DomainEntry[]>([]);
   const [newDomain, setNewDomain] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const { phase, loadError, runLoad, retryLoad } = useLoadState(setError);
 
-  const fetchDomains = async () => {
-    try {
-      setDomains(await ipc.listBlocklist());
-    } catch (e) {
-      console.error(e);
-    }
-  };
+  const loadBlocklist = useCallback(
+    () =>
+      runLoad(
+        () => ipc.listBlocklist(),
+        (list) => setDomains(Array.isArray(list) ? list : []),
+        "Could not load blocklist.",
+      ),
+    [runLoad],
+  );
 
   useEffect(() => {
-    fetchDomains();
+    void loadBlocklist();
     // A queued edit can be rejected after the popup was closed; surface that
     // explanation the next time the user looks at the list.
     ipc.takeSyncError().then((message) => {
       if (message) setError(message);
     }).catch(() => undefined);
-  }, []);
+  }, [loadBlocklist]);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -31,7 +35,7 @@ export default function Blocklists() {
     try {
       await ipc.addBlocklist(newDomain);
       setNewDomain("");
-      fetchDomains();
+      void loadBlocklist();
     } catch (e: any) {
       setError(e?.message || String(e));
     }
@@ -128,59 +132,72 @@ export default function Blocklists() {
 
       {/* Domain list */}
       <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxHeight: "340px", overflowY: "auto" }}>
-        {domains.map((d) => (
-          <div
-            key={d.id}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "10px 12px",
-              background: "var(--color-surface)",
-              border: "1px solid var(--color-lumen-dark)",
-              borderRadius: "var(--radius-card)",
-            }}
-          >
-            <span style={{ fontSize: "13px", fontWeight: 500, color: "var(--color-vast)" }}>
-              {d.domain}
-            </span>
-            <button
-              type="button"
-              className="btn-icon-danger"
-              onClick={async () => {
-                setError(null);
-                try {
-                  await ipc.removeBlocklist(d.id);
-                  fetchDomains();
-                } catch (e: any) {
-                  setError(e?.message || String(e));
-                }
-              }}
-              style={{
-                background: "none",
-                border: "none",
-                cursor: "pointer",
-                padding: "4px",
-                borderRadius: "var(--radius-control)",
-                display: "flex",
-                alignItems: "center",
-              }}
-            >
-              <Trash size={14} weight="bold" />
-            </button>
-          </div>
-        ))}
-        {domains.length === 0 && (
-          <div
-            style={{
-              textAlign: "center",
-              padding: "36px 0",
-              color: "var(--color-neutral-400)",
-              fontSize: "13px",
-            }}
-          >
-            No domains yet. Add one above.
-          </div>
+        {phase === "loading" ? (
+          <ListLoading />
+        ) : phase === "error" ? (
+          <ListLoadError
+            message={loadError ?? "Could not load blocklist."}
+            onRetry={() =>
+              retryLoad(
+                () => ipc.listBlocklist(),
+                (list) => setDomains(Array.isArray(list) ? list : []),
+                "Could not load blocklist.",
+              )
+            }
+          />
+        ) : (
+          <>
+            {domains.map((d) => (
+              <div
+                key={d.id}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  padding: "10px 12px",
+                  background: "var(--color-surface)",
+                  border: "1px solid var(--color-lumen-dark)",
+                  borderRadius: "var(--radius-card)",
+                }}
+              >
+                <span style={{ fontSize: "13px", fontWeight: 500, color: "var(--color-vast)", overflowWrap: "anywhere" }}>
+                  {d.domain}
+                </span>
+                <button
+                  type="button"
+                  className="btn-icon-danger"
+                  aria-label={`Remove ${d.domain}`}
+                  onClick={async () => {
+                    setError(null);
+                    try {
+                      await ipc.removeBlocklist(d.id);
+                      void loadBlocklist();
+                    } catch (e: any) {
+                      setError(e?.message || String(e));
+                    }
+                  }}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    cursor: "pointer",
+                    minWidth: "32px",
+                    minHeight: "32px",
+                    padding: "4px",
+                    borderRadius: "var(--radius-control)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                  }}
+                >
+                  <Trash size={14} weight="bold" />
+                </button>
+              </div>
+            ))}
+            {domains.length === 0 && (
+              <ListEmpty message="No domains yet. Add one above." />
+            )}
+          </>
         )}
       </div>
     </div>
