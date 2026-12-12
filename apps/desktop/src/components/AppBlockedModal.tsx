@@ -84,17 +84,23 @@ export function AppBlockedModal({
           role="dialog"
           aria-modal="true"
           aria-labelledby="blocked-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-md font-['Figtree']"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm"
+          style={{
+            background: "rgba(26, 26, 26, 0.48)",
+            fontFamily: "var(--font-sans)",
+          }}
         >
           <motion.div
             key={appName}
-            initial={{ opacity: 0, scale: 0.92, y: 16 }}
+            initial={{ opacity: 0, scale: 0.96, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.92, y: 16 }}
-            transition={{ type: "spring", duration: 0.35, bounce: 0.2 }}
-            className="relative w-full max-w-md bg-[#1a1a1a] rounded-2xl shadow-2xl p-7 flex flex-col items-center text-center border border-[#333333] overflow-hidden"
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            className="relative w-full max-w-md rounded-2xl p-7 flex flex-col items-center text-center overflow-hidden"
             style={{
-              boxShadow: "0 20px 50px rgba(0, 0, 0, 0.6), 0 0 30px rgba(240, 215, 255, 0.08)",
+              backgroundColor: "var(--color-lumen)",
+              border: "1px solid var(--color-border)",
+              boxShadow: "0 20px 50px rgba(26, 26, 26, 0.2)",
             }}
           >
             {/* Top Close Button */}
@@ -102,7 +108,7 @@ export function AppBlockedModal({
               type="button"
               onClick={onDismiss}
               aria-label="Close alert"
-              className="absolute top-4 right-4 p-2 text-[#8a8a80] hover:text-white transition-colors bg-[#2a2a2a] hover:bg-[#333333] rounded-full cursor-pointer"
+              className="absolute top-4 right-4 p-2 rounded-full cursor-pointer transition-colors bg-[var(--color-neutral-50)] hover:bg-[var(--color-lumen-dark)] text-[var(--color-neutral-600)] hover:text-[var(--color-vast)] border border-[var(--color-border)]"
             >
               <X size={18} />
             </button>
@@ -111,23 +117,31 @@ export function AppBlockedModal({
             <div
               className="w-16 h-16 rounded-2xl flex items-center justify-center mb-5"
               style={{
-                background: "linear-gradient(135deg, rgba(240, 215, 255, 0.2) 0%, rgba(3, 79, 70, 0.3) 100%)",
-                border: "1px solid rgba(240, 215, 255, 0.3)",
+                backgroundColor: "var(--color-accent-50)",
+                border: "1px solid var(--color-accent-100)",
               }}
             >
-              <ShieldSlash size={32} weight="duotone" color="#f0d7ff" />
+              <ShieldSlash size={32} weight="duotone" color="var(--color-fathom)" />
             </div>
 
             {/* Title & App Name */}
             <h2
               id="blocked-modal-title"
-              className="text-2xl font-semibold text-white tracking-tight mb-2"
+              className="text-2xl font-semibold tracking-tight mb-2"
+              style={{ color: "var(--color-vast)" }}
             >
               {appName} Blocked
             </h2>
 
-            <p className="text-[#a0a095] text-sm leading-relaxed mb-6 max-w-xs">
-              FocusBlock closed <span className="text-white font-medium">{appName}</span> to protect your focus session. Stay in your flow!
+            <p
+              className="text-sm leading-relaxed mb-6 max-w-xs"
+              style={{ color: "var(--color-neutral-500)" }}
+            >
+              FocusBlock closed{" "}
+              <span className="font-semibold" style={{ color: "var(--color-vast)" }}>
+                {appName}
+              </span>{" "}
+              to protect your focus session. Stay in your flow!
             </p>
 
             {/* Debounce / Attempt badge if user launched multiple times */}
@@ -135,9 +149,9 @@ export function AppBlockedModal({
               <div
                 className="mb-6 px-3 py-1 rounded-full text-xs font-medium"
                 style={{
-                  background: "rgba(240, 215, 255, 0.12)",
-                  color: "#f0d7ff",
-                  border: "1px solid rgba(240, 215, 255, 0.25)",
+                  backgroundColor: "var(--color-dawn)",
+                  color: "var(--color-vast)",
+                  border: "1px solid var(--color-border)",
                 }}
               >
                 Blocked {count} launch attempts
@@ -150,19 +164,9 @@ export function AppBlockedModal({
                 ref={primaryButtonRef}
                 type="button"
                 onClick={onBackToFocus}
-                className="w-full py-3 px-5 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer transition-all duration-200"
+                className="w-full py-3 px-5 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors bg-[var(--color-fathom)] hover:bg-[var(--color-accent-700)] text-[var(--color-lumen)]"
                 style={{
-                  background: "linear-gradient(135deg, #f0d7ff 0%, #e3bbff 100%)",
-                  color: "#1a1a1a",
-                  boxShadow: "0 4px 14px rgba(240, 215, 255, 0.25)",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.transform = "translateY(-1px)";
-                  e.currentTarget.style.boxShadow = "0 6px 20px rgba(240, 215, 255, 0.35)";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.transform = "translateY(0)";
-                  e.currentTarget.style.boxShadow = "0 4px 14px rgba(240, 215, 255, 0.25)";
+                  boxShadow: "0 2px 8px rgba(26, 26, 26, 0.12)",
                 }}
               >
                 <ArrowLeft size={16} weight="bold" />

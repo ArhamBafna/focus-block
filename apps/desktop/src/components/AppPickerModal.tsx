@@ -217,23 +217,52 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm font-['Figtree']">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm"
+          style={{
+            background: "rgba(26, 26, 26, 0.48)",
+            fontFamily: "var(--font-sans)",
+          }}
+        >
           <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: 10 }}
+            initial={{ opacity: 0, scale: 0.96, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 10 }}
-            className="w-full max-w-3xl max-h-[85vh] bg-[#1a1a1a] rounded-2xl shadow-2xl flex flex-col border border-[#333333] overflow-hidden"
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            className="w-full max-w-3xl max-h-[85vh] rounded-2xl flex flex-col overflow-hidden"
+            style={{
+              backgroundColor: "var(--color-lumen)",
+              border: "1px solid var(--color-border)",
+              boxShadow: "0 20px 50px rgba(26, 26, 26, 0.2)",
+            }}
           >
             {/* Header & Sticky Search */}
-            <div className="sticky top-0 z-10 bg-[#1a1a1a]/90 backdrop-blur-md border-b border-[#333333] p-6 pt-8">
+            <div
+              className="sticky top-0 z-10 p-6 pt-8"
+              style={{
+                backgroundColor: "var(--color-lumen)",
+                borderBottom: "1px solid var(--color-border)",
+              }}
+            >
               <div className="flex justify-between items-center mb-6">
                 <div>
-                  <h2 className="text-3xl font-medium text-white tracking-tight">Block Applications</h2>
-                  <p className="text-[#8a8a80] mt-1 text-sm">Select apps to block during your focus sessions.</p>
+                  <h2
+                    className="text-3xl font-medium tracking-tight"
+                    style={{ color: "var(--color-vast)" }}
+                  >
+                    Block Applications
+                  </h2>
+                  <p
+                    className="mt-1 text-sm"
+                    style={{ color: "var(--color-neutral-500)" }}
+                  >
+                    Select apps to block during your focus sessions.
+                  </p>
                 </div>
                 <button
+                  type="button"
                   onClick={onClose}
-                  className="p-2 text-[#8a8a80] hover:text-white transition-colors bg-[#333333]/50 hover:bg-[#333333] rounded-full"
+                  className="p-2 rounded-full cursor-pointer transition-colors bg-[var(--color-neutral-50)] hover:bg-[var(--color-lumen-dark)] text-[var(--color-neutral-600)] hover:text-[var(--color-vast)] border border-[var(--color-border)]"
                 >
                   <X size={20} />
                 </button>
@@ -242,14 +271,14 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
               <div className="relative">
                 <MagnifyingGlass
                   size={20}
-                  className="absolute left-4 top-1/2 -translate-y-1/2 text-[#8a8a80]"
+                  className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--color-neutral-500)]"
                 />
                 <input
                   type="text"
                   placeholder="Search apps..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  className="w-full bg-[#000000] border border-[#333333] text-white rounded-xl py-3 pl-12 pr-4 focus:outline-none focus:border-[#f0d7ff] focus:ring-1 focus:ring-[#f0d7ff] transition-all placeholder:text-[#8a8a80]"
+                  className="w-full bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-vast)] rounded-xl py-3 pl-12 pr-4 focus:outline-none focus:border-[var(--color-fathom)] focus:ring-1 focus:ring-[var(--color-fathom)] transition-colors placeholder:text-[var(--color-neutral-500)]"
                 />
               </div>
             </div>
@@ -258,20 +287,33 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
             <div className="flex-1 overflow-y-auto p-6 space-y-8">
               {loading ? (
                 <div className="flex justify-center items-center py-20">
-                  <div className="animate-spin w-8 h-8 border-2 border-[#f0d7ff] border-t-transparent rounded-full" />
+                  <div className="animate-spin w-8 h-8 border-2 border-[var(--color-fathom)] border-t-transparent rounded-full" />
                 </div>
               ) : error ? (
-                <div className="text-[#ffa946] text-center py-10 bg-[#ffa946]/10 rounded-xl">
+                <div
+                  className="text-center py-10 rounded-xl border"
+                  style={{
+                    color: "var(--color-pulse)",
+                    backgroundColor: "var(--color-pulse-soft)",
+                    borderColor: "var(--color-border)",
+                  }}
+                >
                   Failed to load applications: {error}
                 </div>
               ) : filteredApps.length === 0 ? (
-                <div className="text-[#8a8a80] text-center py-20">
+                <div
+                  className="text-center py-20"
+                  style={{ color: "var(--color-neutral-500)" }}
+                >
                   No applications found matching "{search}"
                 </div>
               ) : (
                 categories.map((category) => (
                   <div key={category}>
-                    <h3 className="text-[#8a8a80] text-xs font-semibold uppercase tracking-wider mb-4 px-1">
+                    <h3
+                      className="text-xs font-semibold uppercase tracking-wider mb-4 px-1"
+                      style={{ color: "var(--color-neutral-500)" }}
+                    >
                       {category}
                     </h3>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -286,37 +328,40 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
                           return (
                             <div
                               key={`${app.target.kind}-${targetKey}-${idx}`}
-                              className={`flex items-center justify-between p-4 rounded-xl border transition-all duration-200 cursor-pointer ${
+                              className={`flex items-center justify-between p-4 rounded-xl border transition-colors duration-150 cursor-pointer ${
                                 active
-                                  ? "bg-[#034f46]/20 border-[#034f46]"
-                                  : "bg-[#000000] border-[#333333] hover:border-[#8a8a80]"
+                                  ? "bg-[var(--color-accent-50)] border-[var(--color-fathom)]"
+                                  : "bg-[var(--color-surface)] border-[var(--color-border)] hover:border-[var(--color-neutral-400)]"
                               }`}
                               onClick={() => onToggleApp(app)}
                             >
                               <div className="flex items-center gap-4 overflow-hidden">
-                                <div className="w-10 h-10 rounded-lg bg-[#333333] flex items-center justify-center shrink-0">
+                                <div className="w-10 h-10 rounded-lg bg-[var(--color-neutral-50)] border border-[var(--color-border)] flex items-center justify-center shrink-0">
                                   {app.iconDataUri ? (
                                     <img src={app.iconDataUri} alt="" className="w-6 h-6" />
                                   ) : (
-                                    <span className="text-lg text-[#8a8a80]">
+                                    <span className="text-lg font-medium text-[var(--color-neutral-500)]">
                                       {app.displayName.charAt(0).toUpperCase()}
                                     </span>
                                   )}
                                 </div>
-                                <span className="text-white font-medium truncate">
+                                <span className="font-medium truncate text-[var(--color-vast)]">
                                   {app.displayName}
                                 </span>
                               </div>
 
                               <div
                                 className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                                  active ? "bg-[#f0d7ff] shadow-[0_0_12px_rgba(240,215,255,0.4)]" : "bg-[#333333]"
+                                  active ? "bg-[var(--color-fathom)]" : "bg-[var(--color-neutral-200)]"
                                 }`}
                               >
                                 <span
-                                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                                  className={`inline-block h-4 w-4 transform rounded-full bg-[var(--color-lumen)] transition-transform ${
                                     active ? "translate-x-6" : "translate-x-1"
                                   }`}
+                                  style={{
+                                    boxShadow: "0 1px 2px rgba(26, 26, 26, 0.18)",
+                                  }}
                                 />
                               </div>
                             </div>

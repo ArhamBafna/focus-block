@@ -5,11 +5,37 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MotionGlobalConfig } from "framer-motion";
+
+vi.mock("framer-motion", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("framer-motion")>();
+  const MotionDiv = actual.motion.div;
+  return {
+    ...actual,
+    motion: new Proxy(actual.motion, {
+      get(target, prop, receiver) {
+        if (prop === "div") {
+          return ({ transition, ...props }: React.ComponentProps<typeof MotionDiv>) => (
+            <MotionDiv
+              {...props}
+              transition={transition}
+              data-motion-transition={transition ? JSON.stringify(transition) : undefined}
+            />
+          );
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    }),
+  };
+});
+
 import { AppBlockedModal } from "./AppBlockedModal";
 import type { BlockedAppEvent } from "../lib/ipc";
 
 MotionGlobalConfig.skipAnimations = true;
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const FORBIDDEN_DARK_OR_NEON_RE =
+  /#000000|#ffffff|#1a1a1a|#333333|#2a2a2a|#8a8a80|#a0a095|#f0d7ff|#e3bbff|rgba\(240,\s*215,\s*255|\bbg-black\b|\bbg-white\b|\btext-white\b|linear-gradient/i;
 
 describe("AppBlockedModal", () => {
   afterEach(() => {
@@ -122,5 +148,65 @@ describe("AppBlockedModal", () => {
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(handleDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses warm design tokens and avoids dark hardcodes, purple gradients, and neon glow", () => {
+    const multiEvent: BlockedAppEvent = {
+      ...mockEvent,
+      count: 3,
+    };
+
+    render(
+      <AppBlockedModal
+        event={multiEvent}
+        isOpen={true}
+        onDismiss={vi.fn()}
+        onBackToFocus={vi.fn()}
+      />
+    );
+
+    const dialog = screen.getByRole("dialog");
+    const panel = dialog.querySelector("[data-motion-transition]") as HTMLElement;
+    expect(panel).toBeTruthy();
+    expect(panel.style.backgroundColor).toBe("var(--color-lumen)");
+    expect(panel.style.borderColor).toBe("var(--color-border)");
+    expect(panel.style.boxShadow).not.toContain("240, 215, 255");
+
+    const title = screen.getByText("Zoom Blocked");
+    expect(title.style.color).toBe("var(--color-vast)");
+
+    const body = screen.getByText((_, el) =>
+      el?.tagName.toLowerCase() === "p" &&
+      (el.textContent?.includes("FocusBlock closed Zoom") ?? false)
+    );
+    expect(body.style.color).toBe("var(--color-neutral-500)");
+
+    const badge = screen.getByText("Blocked 3 launch attempts");
+    expect(badge.style.backgroundColor).toBe("var(--color-dawn)");
+    expect(badge.style.color).toBe("var(--color-vast)");
+
+    const backBtn = screen.getByRole("button", { name: /Back to Focus/i });
+    expect(backBtn.className).toContain("var(--color-fathom)");
+    expect(backBtn.className).toContain("var(--color-lumen)");
+
+    expect(dialog.innerHTML).not.toMatch(FORBIDDEN_DARK_OR_NEON_RE);
+  });
+
+  it("uses a crisp ease-out transition (~180ms) with no spring or bounce", () => {
+    render(
+      <AppBlockedModal
+        event={mockEvent}
+        isOpen={true}
+        onDismiss={vi.fn()}
+        onBackToFocus={vi.fn()}
+      />
+    );
+
+    const panel = screen.getByRole("dialog").querySelector("[data-motion-transition]");
+    const transition = JSON.parse(panel?.getAttribute("data-motion-transition") ?? "{}");
+    expect(transition.type).not.toBe("spring");
+    expect(transition.bounce).toBeUndefined();
+    expect(transition.duration).toBe(0.18);
+    expect(transition.ease).toBeTruthy();
   });
 });

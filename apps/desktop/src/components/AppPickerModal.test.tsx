@@ -16,10 +16,35 @@ vi.mock("../lib/app-picker", () => ({
   getAppIcon: (target: AppBlockTarget) => getAppIcon(target),
 }));
 
+vi.mock("framer-motion", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("framer-motion")>();
+  const MotionDiv = actual.motion.div;
+  return {
+    ...actual,
+    motion: new Proxy(actual.motion, {
+      get(target, prop, receiver) {
+        if (prop === "div") {
+          return ({ transition, ...props }: React.ComponentProps<typeof MotionDiv>) => (
+            <MotionDiv
+              {...props}
+              transition={transition}
+              data-motion-transition={transition ? JSON.stringify(transition) : undefined}
+            />
+          );
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    }),
+  };
+});
+
 import { AppPickerModal } from "./AppPickerModal";
 
 MotionGlobalConfig.skipAnimations = true;
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const FORBIDDEN_DARK_OR_NEON_RE =
+  /#000000|#ffffff|#1a1a1a|#333333|#2a2a2a|#8a8a80|#a0a095|#f0d7ff|#e3bbff|rgba\(240,\s*215,\s*255|\bbg-black\b|\bbg-white\b|\btext-white\b|linear-gradient/i;
 
 /** A promise a test can settle by hand, so it can interleave a keystroke. */
 function deferred<T>() {
@@ -120,5 +145,86 @@ describe("AppPickerModal icon loading", () => {
     });
 
     expect(getAppIcon).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("AppPickerModal warm styling and behavior", () => {
+  afterEach(() => {
+    cleanup();
+    getAppIcon.mockReset();
+    listInstalledApps.mockReset();
+  });
+
+  it("renders warm tokens, active/inactive app states, and no dark or purple glow hardcodes", async () => {
+    const blockedApp = app("Discord", "C:\\Apps\\discord.exe");
+    const unblockedApp = app("Slack", "C:\\Apps\\slack.exe");
+    listInstalledApps.mockResolvedValue([blockedApp, unblockedApp]);
+    getAppIcon.mockResolvedValue(null);
+
+    const handleToggle = vi.fn();
+    const handleClose = vi.fn();
+
+    const { container } = render(
+      <AppPickerModal
+        isOpen
+        onClose={handleClose}
+        onToggleApp={handleToggle}
+        blockedApps={[blockedApp]}
+      />
+    );
+
+    await screen.findByText("Discord");
+    await screen.findByText("Slack");
+
+    const panel = container.querySelector("[data-motion-transition]") as HTMLElement;
+    expect(panel).toBeTruthy();
+    expect(panel.style.backgroundColor).toBe("var(--color-lumen)");
+    expect(panel.style.borderColor).toBe("var(--color-border)");
+
+    const transition = JSON.parse(panel.getAttribute("data-motion-transition") ?? "{}");
+    expect(transition.type).not.toBe("spring");
+    expect(transition.bounce).toBeUndefined();
+    expect(transition.duration).toBe(0.18);
+    expect(transition.ease).toBeTruthy();
+
+    const heading = screen.getByText("Block Applications");
+    expect(heading.style.color).toBe("var(--color-vast)");
+
+    const subtitle = screen.getByText("Select apps to block during your focus sessions.");
+    expect(subtitle.style.color).toBe("var(--color-neutral-500)");
+
+    const search = screen.getByPlaceholderText("Search apps...");
+    expect(search.className).toContain("var(--color-surface)");
+    expect(search.className).toContain("var(--color-vast)");
+    expect(search.className).toContain("var(--color-fathom)");
+
+    const discordRow = screen.getByText("Discord").closest("div.cursor-pointer") as HTMLElement;
+    const slackRow = screen.getByText("Slack").closest("div.cursor-pointer") as HTMLElement;
+    expect(discordRow.className).toContain("var(--color-accent-50)");
+    expect(discordRow.className).toContain("var(--color-fathom)");
+    expect(slackRow.className).toContain("var(--color-surface)");
+    expect(slackRow.className).toContain("var(--color-border)");
+
+    fireEvent.click(slackRow);
+    expect(handleToggle).toHaveBeenCalledWith(unblockedApp);
+
+    const closeBtn = panel.querySelector("button") as HTMLButtonElement;
+    fireEvent.click(closeBtn);
+    expect(handleClose).toHaveBeenCalledTimes(1);
+
+    expect(container.innerHTML).not.toMatch(FORBIDDEN_DARK_OR_NEON_RE);
+  });
+
+  it("renders error state with semantic pulse tokens", async () => {
+    listInstalledApps.mockRejectedValue(new Error("Service unavailable"));
+
+    const { container } = render(
+      <AppPickerModal isOpen onClose={vi.fn()} onToggleApp={vi.fn()} blockedApps={[]} />
+    );
+
+    const errEl = await screen.findByText(/Failed to load applications: Service unavailable/);
+    expect(errEl.style.color).toBe("var(--color-pulse)");
+    expect(errEl.style.backgroundColor).toBe("var(--color-pulse-soft)");
+    expect(container.innerHTML).not.toMatch(FORBIDDEN_DARK_OR_NEON_RE);
   });
 });
