@@ -99,6 +99,12 @@ export function installChromeMock(): ChromeMockHandles {
        * same storage map so popup ipc tests keep exercising real behavior.
        */
       sendMessage(message: unknown, callback?: (response?: unknown) => void) {
+        if (runtimeMessageListeners.length > 0) {
+          for (const listener of runtimeMessageListeners) {
+            listener(message, { id: "test-extension-id" }, (response) => callback?.(response));
+          }
+          return;
+        }
         const record = message as Record<string, unknown>;
         const type = String(record.type ?? "");
         const listKey =

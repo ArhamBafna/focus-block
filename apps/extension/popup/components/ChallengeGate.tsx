@@ -1,21 +1,32 @@
 import React, { useState, useEffect, useRef } from "react";
-import { AppSettings } from "../lib/ipc";
+import { AppSettings, ChallengeProof } from "../lib/ipc";
 
 interface Props {
   challengeType: string;
-  onSuccess: () => void;
+  onSuccess: (proof: ChallengeProof) => Promise<void> | void;
   onCancel: () => void;
   settings: AppSettings;
+  mintedAt?: number;
+  countdownDurationSec?: number;
+  error?: string | null;
 }
 
-export function ChallengeGate({ challengeType, onSuccess, onCancel, settings }: Props) {
+export function ChallengeGate({
+  challengeType,
+  onSuccess,
+  onCancel,
+  settings,
+  mintedAt,
+  countdownDurationSec,
+  error,
+}: Props) {
   const [bypassCount, setBypassCount] = useState(0);
 
   const handleTitleClick = () => {
     const newCount = bypassCount + 1;
     setBypassCount(newCount);
     if (newCount >= 5) {
-      onSuccess();
+      void onSuccess({ type: "bypass", clicks: newCount });
     }
   };
 
@@ -28,12 +39,44 @@ export function ChallengeGate({ challengeType, onSuccess, onCancel, settings }: 
         Stop Session Challenge
       </h2>
 
+      {error && (
+        <div
+          role="alert"
+          style={{
+            marginBottom: "12px",
+            padding: "8px 10px",
+            borderRadius: "8px",
+            background: "var(--color-pulse-soft)",
+            color: "var(--color-pulse)",
+            fontSize: "12px",
+            textAlign: "center",
+          }}
+        >
+          {error}
+        </div>
+      )}
+
       <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "center" }}>
-        {challengeType === "countdown" && <CountdownChallenge settings={settings} onSuccess={onSuccess} />}
-        {challengeType === "typing" && <TypingChallenge onSuccess={onSuccess} />}
-        {challengeType === "pattern" && <PatternChallenge onSuccess={onSuccess} />}
-        {challengeType === "math" && <MathChallenge onSuccess={onSuccess} />}
-        {challengeType === "reflection" && <ReflectionChallenge onSuccess={onSuccess} />}
+        {challengeType === "countdown" && (
+          <CountdownChallenge
+            settings={settings}
+            mintedAt={mintedAt}
+            countdownDurationSec={countdownDurationSec}
+            onSuccess={() => void onSuccess({ type: "countdown" })}
+          />
+        )}
+        {challengeType === "typing" && (
+          <TypingChallenge onSuccess={(text) => void onSuccess({ type: "typing", text })} />
+        )}
+        {challengeType === "pattern" && (
+          <PatternChallenge onSuccess={(sequence) => void onSuccess({ type: "pattern", sequence })} />
+        )}
+        {challengeType === "math" && (
+          <MathChallenge onSuccess={(answers) => void onSuccess({ type: "math", answers })} />
+        )}
+        {challengeType === "reflection" && (
+          <ReflectionChallenge onSuccess={(text) => void onSuccess({ type: "reflection", text })} />
+        )}
       </div>
 
       <button
@@ -56,16 +99,38 @@ export function ChallengeGate({ challengeType, onSuccess, onCancel, settings }: 
   );
 }
 
-function CountdownChallenge({ settings, onSuccess }: { settings: AppSettings, onSuccess: () => void }) {
-  const [timeLeft, setTimeLeft] = useState(settings.challenge_countdown_duration || 30);
+function CountdownChallenge({
+  settings,
+  mintedAt,
+  countdownDurationSec,
+  onSuccess,
+}: {
+  settings: AppSettings;
+  mintedAt?: number;
+  countdownDurationSec?: number;
+  onSuccess: () => void;
+}) {
+  const durationSec = countdownDurationSec || settings.challenge_countdown_duration || 30;
+  const computeRemaining = () =>
+    typeof mintedAt === "number"
+      ? Math.max(0, Math.ceil((mintedAt + durationSec * 1000 - Date.now()) / 1000))
+      : durationSec;
+
+  const [timeLeft, setTimeLeft] = useState(computeRemaining);
   const [breathePhase, setBreathePhase] = useState("Breathe In");
 
   useEffect(() => {
-    // One interval for the whole lifetime of the component; never recreated
-    // per tick (issue #21).
-    const t = setInterval(() => setTimeLeft((l) => (l > 0 ? l - 1 : 0)), 1000);
+    setTimeLeft(computeRemaining());
+    const t = setInterval(() => {
+      if (typeof mintedAt === "number") {
+        setTimeLeft(computeRemaining());
+      } else {
+        setTimeLeft((l) => (l > 0 ? l - 1 : 0));
+      }
+    }, 250);
     return () => clearInterval(t);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mintedAt, durationSec]);
 
   useEffect(() => {
     if (!settings.challenge_countdown_breathing) return;
@@ -118,7 +183,7 @@ function CountdownChallenge({ settings, onSuccess }: { settings: AppSettings, on
   )
 }
 
-function TypingChallenge({ onSuccess }: { onSuccess: () => void }) {
+function TypingChallenge({ onSuccess }: { onSuccess: (text: string) => void }) {
   const textToType = "I'm stopping this focus session early because I'm letting a quick urge get the better of me. I know I set up this block when I was thinking clearly, to help me get things done. By turning it off now, I'm choosing to waste my time on cheap distractions instead of doing the actual work I promised myself I would do. I know I'll regret this choice as soon as I close this screen, but I'm still doing it. I, now, therefore, succumb to my urge and let go of the countless opportunities that will occur if I resume this session.";
   const [input, setInput] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -167,7 +232,7 @@ function TypingChallenge({ onSuccess }: { onSuccess: () => void }) {
       {errorMsg && <div style={{ fontSize: "12px", color: "var(--color-pulse)", marginTop: "8px", fontWeight: 500 }}>{errorMsg}</div>}
       <button
         onClick={() => {
-          if (input === textToType) onSuccess();
+          if (input === textToType) onSuccess(input);
           else setErrorMsg("You must complete the text exactly to end the session.");
         }}
         style={{ marginTop: "16px", width: "100%", opacity: input !== textToType ? 0.5 : 1, padding: "10px", background: "var(--color-vast)", color: "white", borderRadius: "100px", border: "none", cursor: input !== textToType ? "not-allowed" : "pointer", fontWeight: 600 }}
@@ -178,7 +243,7 @@ function TypingChallenge({ onSuccess }: { onSuccess: () => void }) {
   )
 }
 
-function PatternChallenge({ onSuccess }: { onSuccess: () => void }) {
+function PatternChallenge({ onSuccess }: { onSuccess: (sequence: number[]) => void }) {
   const [level, setLevel] = useState(1);
   const [sequence, setSequence] = useState<number[]>([]);
   const [userSequence, setUserSequence] = useState<number[]>([]);
@@ -262,7 +327,7 @@ function PatternChallenge({ onSuccess }: { onSuccess: () => void }) {
 
     if (newUserSeq.length === sequence.length) {
       if (sequence.length >= 10) {
-        onSuccess();
+        onSuccess(newUserSeq);
       } else {
         setLevelSuccess(true);
         levelUpTimeoutRef.current = window.setTimeout(() => {
@@ -316,9 +381,18 @@ function PatternChallenge({ onSuccess }: { onSuccess: () => void }) {
   )
 }
 
-function MathChallenge({ onSuccess }: { onSuccess: () => void }) {
+type MathAnswer = { a: number; b: number; op: "mul" | "sub"; answer: number };
+
+function MathChallenge({ onSuccess }: { onSuccess: (answers: MathAnswer[]) => void }) {
   const [questionsSolved, setQuestionsSolved] = useState(0);
-  const [currentQ, setCurrentQ] = useState({ q: "", a: 0 });
+  const [solvedAnswers, setSolvedAnswers] = useState<MathAnswer[]>([]);
+  const [currentQ, setCurrentQ] = useState<{ q: string; a: number; b: number; op: "mul" | "sub"; answer: number }>({
+    q: "",
+    a: 0,
+    b: 0,
+    op: "mul",
+    answer: 0,
+  });
   const [input, setInput] = useState("");
   const [shake, setShake] = useState(false);
   const [showError, setShowError] = useState(false);
@@ -336,11 +410,11 @@ function MathChallenge({ onSuccess }: { onSuccess: () => void }) {
     if (type < 0.5) {
       const a = Math.floor(Math.random() * 90) + 10;
       const b = Math.floor(Math.random() * 8) + 2;
-      return { q: `${a} × ${b}`, a: a * b };
+      return { q: `${a} × ${b}`, a, b, op: "mul" as const, answer: a * b };
     } else {
       const a = Math.floor(Math.random() * 900) + 100;
       const b = Math.floor(Math.random() * 90) + 10;
-      return { q: `${a} − ${b}`, a: a - b };
+      return { q: `${a} − ${b}`, a, b, op: "sub" as const, answer: a - b };
     }
   };
 
@@ -350,10 +424,15 @@ function MathChallenge({ onSuccess }: { onSuccess: () => void }) {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (parseInt(input) === currentQ.a) {
+    if (parseInt(input, 10) === currentQ.answer) {
+      const nextSolved = [
+        ...solvedAnswers,
+        { a: currentQ.a, b: currentQ.b, op: currentQ.op, answer: currentQ.answer },
+      ];
       if (questionsSolved + 1 >= 3) {
-        onSuccess();
+        onSuccess(nextSolved);
       } else {
+        setSolvedAnswers(nextSolved);
         setQuestionsSolved(q => q + 1);
         setCurrentQ(generateQ());
         setInput("");
@@ -364,6 +443,7 @@ function MathChallenge({ onSuccess }: { onSuccess: () => void }) {
       resetTimeoutRef.current = window.setTimeout(() => {
         setShake(false);
         setShowError(false);
+        setSolvedAnswers([]);
         setQuestionsSolved(0);
         setCurrentQ(generateQ());
         setInput("");
@@ -415,7 +495,7 @@ function MathChallenge({ onSuccess }: { onSuccess: () => void }) {
   )
 }
 
-function ReflectionChallenge({ onSuccess }: { onSuccess: () => void }) {
+function ReflectionChallenge({ onSuccess }: { onSuccess: (text: string) => void }) {
   const [input, setInput] = useState("");
 
   const lengthOk = input.length >= 80 && input.length <= 400;
@@ -456,7 +536,7 @@ function ReflectionChallenge({ onSuccess }: { onSuccess: () => void }) {
 
       <button
         disabled={!isValid}
-        onClick={onSuccess}
+        onClick={() => onSuccess(input)}
         style={{ marginTop: "16px", width: "100%", opacity: !isValid ? 0.5 : 1, padding: "10px", background: "var(--color-vast)", color: "white", borderRadius: "100px", border: "none", cursor: !isValid ? "not-allowed" : "pointer", fontWeight: 600 }}
       >
         End Session

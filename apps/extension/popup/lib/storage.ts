@@ -45,6 +45,22 @@ export interface ArchivedSessionRecord extends SessionBase {
   ended_at: string;
 }
 
+export interface SessionChallengeSnapshot {
+  stop_challenge: string;
+  stop_challenge_lockdown: boolean;
+  stop_challenge_focus: boolean;
+  challenge_countdown_duration: number;
+  challenge_countdown_breathing: boolean;
+}
+
+export interface SessionTemporaryAllowLog {
+  id: string;
+  domain: string;
+  reason: string;
+  granted_at: string;
+  duration_sec: number;
+}
+
 interface SessionBase {
   id: string;
   preset_id: string | null;
@@ -56,6 +72,9 @@ interface SessionBase {
   scheduled_schedule_id?: string | null;
   /** Mirrored desktop sessions only: real end time, or null when it has none. */
   ends_at?: string | null;
+  challenge_settings?: SessionChallengeSnapshot;
+  temp_allow_count?: number;
+  temporary_allows?: SessionTemporaryAllowLog[];
 }
 
 /** Session ids the service worker reserves for desktop-policy mirrors. */
@@ -77,12 +96,20 @@ export type SessionRecord = ActiveSessionRecord | ArchivedSessionRecord;
 export interface TemporaryAllowRecord {
   id: string;
   domain: string;
+  reason?: string;
+  created_at?: string;
+  duration_sec?: number;
   expires_at: number;
 }
 
 export interface ChallengeRecord {
+  id?: string;
+  session_id?: string;
   type: string;
   status: "pending" | "passed";
+  minted_at?: number;
+  expires_at?: number;
+  countdown_duration_sec?: number;
 }
 
 export interface SettingsRecord {
@@ -170,11 +197,7 @@ export async function storageGet<K extends keyof StorageData>(
   const val = result[key];
 
   if (key === "schedules" && Array.isArray(val)) {
-    const schedules = val.map(normalizeSchedule);
-    if (JSON.stringify(schedules) !== JSON.stringify(val)) {
-      await chrome.storage.local.set({ schedules });
-    }
-    return schedules as StorageData[K];
+    return val.map(normalizeSchedule) as StorageData[K];
   }
 
   // A terminal-status record in the active slot is a stray from a partial

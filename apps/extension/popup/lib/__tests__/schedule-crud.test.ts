@@ -17,6 +17,7 @@ let storage: StorageModule;
 beforeEach(async () => {
   vi.resetModules();
   mock = installChromeMock();
+  await import("../../../background/service-worker");
   const importedIpc = await import("../ipc");
   ipc = importedIpc.ipc;
   storage = await import("../storage");

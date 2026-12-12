@@ -11,7 +11,6 @@
 
 import {
   storageGet,
-  storageSet,
   isMirrorSession,
   ScheduleRecord,
   SessionRecord,
@@ -43,8 +42,38 @@ export interface ActiveSessionView {
 }
 
 export interface ActiveChallengeView {
+  id?: string;
+  session_id?: string;
   type: string;
   status: "pending" | "passed";
+  minted_at?: number;
+  expires_at?: number;
+  countdown_duration_sec?: number;
+}
+
+export type TemporaryAllowUnit = "seconds" | "minutes" | "hours";
+
+export interface TemporaryAllowPrepareResult {
+  attempt_id: string;
+  wait_sec: number;
+  ready_at: number;
+  used_count: number;
+  max_count: number;
+  remaining_count: number;
+}
+
+export type ChallengeProof =
+  | { type: "countdown" }
+  | { type: "typing"; text: string }
+  | { type: "pattern"; sequence: number[] }
+  | { type: "math"; answers: { a: number; b: number; op: "mul" | "sub"; answer: number }[] }
+  | { type: "reflection"; text: string }
+  | { type: "bypass"; clicks: number };
+
+export interface StopPassView {
+  token: string;
+  session_id: string;
+  expires_at: number;
 }
 
 export interface DomainEntry {
@@ -75,77 +104,6 @@ export function shouldTriggerStopChallenge(
 }
 
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
-
-function parseTime(value: string): number | null {
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
-  const [hours, minutes] = value.split(":").map(Number);
-  return hours * 60 + minutes;
-}
-
-function isDateKey(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(year, month - 1, day);
-  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
-}
-
-function localDateKey(date = new Date()): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function normalizeDays(days: number[]): number[] {
-  return [...new Set(days.filter((day) => Number.isInteger(day) && day >= 0 && day <= 6))].sort((a, b) => a - b);
-}
-
-function dateRangesOverlap(firstEndsOn: string | null, secondEndsOn: string | null): boolean {
-  const today = localDateKey();
-  return (firstEndsOn === null || firstEndsOn >= today) && (secondEndsOn === null || secondEndsOn >= today);
-}
-
-function validateSchedule(
-  startTime: string,
-  endTime: string,
-  daysOfWeek: number[],
-  endsOn: string | null,
-  existingSchedules: Schedule[],
-  excludedId?: string
-): { days: number[]; endsOn: string | null } {
-  const start = parseTime(startTime);
-  const end = parseTime(endTime);
-  if (start === null || end === null) throw new Error("Enter valid start and end times.");
-  if (start >= end) throw new Error("End time must be after start time.");
-
-  const days = normalizeDays(daysOfWeek);
-  if (days.length === 0) throw new Error("Choose at least one day.");
-
-  if (endsOn !== null) {
-    if (!isDateKey(endsOn)) throw new Error("Choose a valid end date.");
-    if (endsOn < localDateKey()) throw new Error("End date cannot be in the past.");
-  }
-
-  const overlap = existingSchedules.find((schedule) => {
-    if (schedule.id === excludedId) return false;
-    const existingStart = parseTime(schedule.start_time);
-    const existingEnd = parseTime(schedule.end_time);
-    return (
-      existingStart !== null &&
-      existingEnd !== null &&
-      start < existingEnd &&
-      end > existingStart &&
-      schedule.days_of_week.some((day) => days.includes(day)) &&
-      dateRangesOverlap(schedule.ends_on, endsOn)
-    );
-  });
-
-  if (overlap) {
-    throw new Error(`Schedule overlaps with ${overlap.start_time}–${overlap.end_time} on one or more selected days.`);
-  }
-
-  return { days, endsOn };
-}
 
 // ── Domain normalization (extension-hardened variant of the desktop copy) ───
 //
@@ -395,42 +353,43 @@ export const ipc = {
     return unwrap(envelope);
   },
 
-  // Temporary allowlist - persists locally until its expiry timestamp.
+  // Temporary allowlist — worker owns cap, wait, validation, pruning, and storage.
   listTemporaryAllows: async (): Promise<TemporaryAllowEntry[]> => {
-    const entries = await storageGet("temporary_allowlist");
-    const now = Date.now();
-    const active = entries.filter((entry) =>
-      typeof entry?.id === "string" &&
-      typeof entry.domain === "string" &&
-      typeof entry.expires_at === "number" &&
-      entry.expires_at > now
-    );
-    if (active.length !== entries.length) {
-      await storageSet("temporary_allowlist", active);
-    }
-    return active;
+    const envelope = await sendToBackground<TemporaryAllowEntry[]>({ type: "tempAllow:list" });
+    return unwrap(envelope);
   },
 
-  addTemporaryAllow: async (domain: string, durationMinutes: number): Promise<TemporaryAllowEntry> => {
-    const norm = normalizeDomain(domain);
-    if (!norm) throw new Error("Enter a valid site or wildcard such as *game");    if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) {
-      throw new Error("Choose a valid duration");
-    }
+  prepareTemporaryAllow: async (): Promise<TemporaryAllowPrepareResult> => {
+    const envelope = await sendToBackground<TemporaryAllowPrepareResult>({
+      type: "tempAllow:prepare",
+    });
+    return unwrap(envelope);
+  },
 
-    const active = await ipc.listTemporaryAllows();
-    const entry: TemporaryAllowEntry = {
-      id: `temp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      domain: norm,
-      expires_at: Date.now() + durationMinutes * 60 * 1000,
-    };
-    await storageSet("temporary_allowlist", [...active, entry]);
-    return entry;
+  addTemporaryAllow: async (
+    domain: string,
+    durationValue: number,
+    durationUnit: TemporaryAllowUnit,
+    reason: string,
+    attemptId: string
+  ): Promise<TemporaryAllowEntry> => {
+    const envelope = await sendToBackground<TemporaryAllowEntry>({
+      type: "tempAllow:add",
+      domain,
+      duration_value: durationValue,
+      duration_unit: durationUnit,
+      reason,
+      attempt_id: attemptId,
+    });
+    return unwrap(envelope);
   },
 
   removeTemporaryAllow: async (id: string): Promise<null> => {
-    const entries = await storageGet("temporary_allowlist");
-    await storageSet("temporary_allowlist", entries.filter((entry) => entry.id !== id));
-    return null;
+    const envelope = await sendToBackground<null>({
+      type: "tempAllow:remove",
+      id,
+    });
+    return unwrap(envelope);
   },
 
 
@@ -446,19 +405,15 @@ export const ipc = {
     days_of_week: number[] = ALL_DAYS,
     ends_on: string | null = null
   ): Promise<Schedule> => {
-    const schedules = await storageGet("schedules");
-    const { days, endsOn } = validateSchedule(start_time, end_time, days_of_week, ends_on, schedules);
-
-    const schedule: Schedule = {
-      id: `schedule-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    const envelope = await sendToBackground<Schedule>({
+      type: "schedule:create",
       start_time,
       end_time,
       mode,
-      days_of_week: days,
-      ends_on: endsOn,
-    };
-    await storageSet("schedules", [...schedules, schedule]);
-    return schedule;
+      days_of_week,
+      ends_on,
+    });
+    return unwrap(envelope);
   },
 
   updateSchedule: async (
@@ -469,31 +424,46 @@ export const ipc = {
     days_of_week: number[],
     ends_on: string | null
   ): Promise<Schedule> => {
-    const schedules = await storageGet("schedules");
-    if (!schedules.some((schedule) => schedule.id === id)) throw new Error("Schedule no longer exists.");
-    const { days, endsOn } = validateSchedule(start_time, end_time, days_of_week, ends_on, schedules, id);
-    const updated: Schedule = { id, start_time, end_time, mode, days_of_week: days, ends_on: endsOn };
-    await storageSet("schedules", schedules.map((schedule) => schedule.id === id ? updated : schedule));
-    return updated;
+    const envelope = await sendToBackground<Schedule>({
+      type: "schedule:update",
+      id,
+      start_time,
+      end_time,
+      mode,
+      days_of_week,
+      ends_on,
+    });
+    return unwrap(envelope);
   },
 
   deleteSchedule: async (id: string): Promise<null> => {
-    const schedules = await storageGet("schedules");
-    await storageSet(
-      "schedules",
-      schedules.filter((schedule) => schedule.id !== id)
-    );
-    return null;
+    const envelope = await sendToBackground<null>({
+      type: "schedule:delete",
+      id,
+    });
+    return unwrap(envelope);
   },
 
-  startChallenge: async (type: string): Promise<null> => {
-    await storageSet("active_challenge", { type, status: "pending" });
-    return null;
+  startChallenge: async (): Promise<ActiveChallengeView> => {
+    const envelope = await sendToBackground<ActiveChallengeView>({
+      type: "challenge:mint",
+    });
+    return unwrap(envelope);
+  },
+
+  verifyChallenge: async (proof: ChallengeProof): Promise<StopPassView> => {
+    const envelope = await sendToBackground<StopPassView>({
+      type: "challenge:verify",
+      proof,
+    });
+    return unwrap(envelope);
   },
 
   cancelChallenge: async (): Promise<null> => {
-    await storageSet("active_challenge", null);
-    return null;
+    const envelope = await sendToBackground<null>({
+      type: "challenge:cancel",
+    });
+    return unwrap(envelope);
   },
 
   startSession: async (
@@ -510,8 +480,11 @@ export const ipc = {
     return unwrap(envelope);
   },
 
-  stopSession: async (): Promise<null> => {
-    const envelope = await sendToBackground<null>({ type: "session:stop" });
+  stopSession: async (passToken?: string): Promise<null> => {
+    const envelope = await sendToBackground<null>({
+      type: "session:stop",
+      ...(passToken ? { pass_token: passToken } : {}),
+    });
     return unwrap(envelope);
   },
 
@@ -537,8 +510,8 @@ export const ipc = {
   },
 
   clearHistory: async (): Promise<null> => {
-    await storageSet("history", []);
-    return null;
+    const envelope = await sendToBackground<null>({ type: "history:clear" });
+    return unwrap(envelope);
   },
 
   // Settings ─────────────────────────────────────────────────────────────────
@@ -553,15 +526,18 @@ export const ipc = {
   },
 
   updateSettings: async (settings: AppSettings): Promise<null> => {
-    await storageSet("settings", settings);
+    const envelope = await sendToBackground<AppSettings>({
+      type: "settings:update",
+      settings,
+    });
+    await unwrap(envelope);
     return null;
   },
 
   /** Consume a rejection from a queue flush that happened while popup was closed. */
   takeSyncError: async (): Promise<string | null> => {
-    const message = await storageGet("sync_error");
-    if (message) await storageSet("sync_error", null);
-    return message ?? null;
+    const envelope = await sendToBackground<string | null>({ type: "sync:take-error" });
+    return unwrap(envelope);
   },
 
   checkNativePolicy: async (): Promise<boolean> => {

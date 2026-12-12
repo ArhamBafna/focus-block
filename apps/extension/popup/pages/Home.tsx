@@ -123,16 +123,16 @@ export default function Home() {
     const active = status?.active_session;
     if (!active) return;
 
-    const shouldChallenge = shouldTriggerStopChallenge(active.session.mode, settings);
+    const effectiveSettings = active.session.challenge_settings
+      ? { ...(settings ?? { auto_start: false, block_windows_services: false, challenge_countdown_duration: 30, challenge_countdown_breathing: false }), ...active.session.challenge_settings }
+      : settings;
 
-    if (shouldChallenge && settings) {
+    const shouldChallenge = shouldTriggerStopChallenge(active.session.mode, effectiveSettings);
+
+    if (shouldChallenge) {
+      setActionError(null);
       try {
-        let challengeToStart = settings.stop_challenge;
-        if (challengeToStart === "random") {
-          const challenges = ["countdown", "typing", "pattern", "math", "reflection"];
-          challengeToStart = challenges[Math.floor(Math.random() * challenges.length)];
-        }
-        await ipc.startChallenge(challengeToStart);
+        await ipc.startChallenge();
         void fetchStatus();
       } catch (error) {
         setActionError(error instanceof Error ? error.message : String(error));
@@ -228,18 +228,30 @@ export default function Home() {
     }
   }
 
-  if (!mirrored && challenge && challenge.status === "pending" && settings) {
+  const effectiveChallengeSettings = active?.session.challenge_settings && settings
+    ? { ...settings, ...active.session.challenge_settings }
+    : settings;
+
+  if (!mirrored && challenge && challenge.status === "pending" && effectiveChallengeSettings) {
     return (
       <ChallengeGate
         challengeType={challenge.type}
-        settings={settings}
-        onSuccess={async () => {
-          await ipc.stopSession().catch((error: unknown) => {
+        settings={effectiveChallengeSettings}
+        mintedAt={challenge.minted_at}
+        countdownDurationSec={challenge.countdown_duration_sec}
+        error={actionError}
+        onSuccess={async (proof) => {
+          setActionError(null);
+          try {
+            const pass = await ipc.verifyChallenge(proof);
+            await ipc.stopSession(pass.token);
+            void fetchStatus();
+          } catch (error) {
             setActionError(error instanceof Error ? error.message : String(error));
-          });
-          void fetchStatus();
+          }
         }}
         onCancel={async () => {
+          setActionError(null);
           await ipc.cancelChallenge().catch((error: unknown) => {
             setActionError(error instanceof Error ? error.message : String(error));
           });

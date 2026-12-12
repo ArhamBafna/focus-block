@@ -13,6 +13,22 @@
 
 // ── Types (owned by popup/lib/storage; mirrored here for the worker bundle) ─
 
+export interface SessionChallengeSnapshot {
+  stop_challenge: string;
+  stop_challenge_lockdown: boolean;
+  stop_challenge_focus: boolean;
+  challenge_countdown_duration: number;
+  challenge_countdown_breathing: boolean;
+}
+
+export interface SessionTemporaryAllowLog {
+  id: string;
+  domain: string;
+  reason: string;
+  granted_at: string;
+  duration_sec: number;
+}
+
 interface SessionBase {
   id: string;
   preset_id: string | null;
@@ -28,6 +44,9 @@ interface SessionBase {
    * because it doubles as the expiry fallback for a dead mirror.
    */
   ends_at?: string | null;
+  challenge_settings?: SessionChallengeSnapshot;
+  temp_allow_count?: number;
+  temporary_allows?: SessionTemporaryAllowLog[];
 }
 
 /** A live session occupying the active slot. */
@@ -54,9 +73,51 @@ export interface Schedule {
   ends_on?: string | null;
 }
 
-interface ActiveChallenge {
+export interface ActiveChallenge {
+  id: string;
+  session_id: string;
   type: string;
   status: "pending" | "passed";
+  minted_at: number;
+  expires_at: number;
+  countdown_duration_sec?: number;
+}
+
+export interface StopPassRecord {
+  token: string;
+  session_id: string;
+  challenge_id: string;
+  issued_at: number;
+  expires_at: number;
+  used: boolean;
+}
+
+export interface TemporaryAllowRecord {
+  id: string;
+  domain: string;
+  reason?: string;
+  created_at?: string;
+  duration_sec?: number;
+  expires_at: number;
+}
+
+export interface PendingTempAllowAttempt {
+  id: string;
+  session_id: string;
+  wait_sec: number;
+  created_at: number;
+  ready_at: number;
+  expires_at: number;
+}
+
+export interface SettingsRecord {
+  auto_start: boolean;
+  block_windows_services: boolean;
+  stop_challenge: string;
+  stop_challenge_lockdown: boolean;
+  stop_challenge_focus: boolean;
+  challenge_countdown_duration: number;
+  challenge_countdown_breathing: boolean;
 }
 
 /** A site-list edit that has not been acknowledged by the desktop service yet. */
@@ -70,12 +131,15 @@ export interface PendingSyncAction {
 interface StorageData {
   blocklist: { id: number; domain: string }[];
   whitelist: { id: number; domain: string }[];
-  temporary_allowlist: { id: string; domain: string; expires_at: number }[];
+  temporary_allowlist: TemporaryAllowRecord[];
   schedules: Schedule[];
   active_session: ActiveSessionRecord | null;
   history: ArchivedSessionRecord[];
   schedule_suppressed_until: number | null;
   active_challenge: ActiveChallenge | null;
+  stop_pass: StopPassRecord | null;
+  pending_temp_allow: PendingTempAllowAttempt | null;
+  settings: SettingsRecord;
   /** Epoch ms of the first native-host failure while a mirror was live. */
   mirror_unverified_since: number | null;
   /** Durable offline queue; the worker itself is ephemeral. */
@@ -384,7 +448,99 @@ async function clearAllRules(): Promise<void> {
   await updateBlockingRules([]);
 }
 
-async function getActiveTemporaryAllows(): Promise<{ id: string; domain: string; expires_at: number }[]> {
+export const MAX_TEMPORARY_ALLOWS_PER_SESSION = 5;
+export const TEMP_ALLOW_WAIT_BASE_SEC = 30;
+export const TEMP_ALLOW_WAIT_STEP_SEC = 30;
+export const TEMP_ALLOW_WAIT_CEILING_SEC = 150;
+const TEMP_ALLOW_ATTEMPT_TTL_MS = 10 * 60 * 1000;
+const CHALLENGE_TTL_MS = 15 * 60 * 1000;
+const STOP_PASS_TTL_MS = 5 * 60 * 1000;
+
+export const CHALLENGE_TYPES = ["countdown", "typing", "pattern", "math", "reflection"] as const;
+const VALID_STOP_CHALLENGES = ["none", "random", ...CHALLENGE_TYPES] as const;
+
+export const TYPING_CHALLENGE_TEXT =
+  "I'm stopping this focus session early because I'm letting a quick urge get the better of me. I know I set up this block when I was thinking clearly, to help me get things done. By turning it off now, I'm choosing to waste my time on cheap distractions instead of doing the actual work I promised myself I would do. I know I'll regret this choice as soon as I close this screen, but I'm still doing it. I, now, therefore, succumb to my urge and let go of the countless opportunities that will occur if I resume this session.";
+
+export const DEFAULT_SETTINGS: SettingsRecord = {
+  auto_start: false,
+  block_windows_services: false,
+  stop_challenge: "none",
+  stop_challenge_lockdown: true,
+  stop_challenge_focus: false,
+  challenge_countdown_duration: 30,
+  challenge_countdown_breathing: false,
+};
+
+function generateToken(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+
+function generateSecretToken(): string {
+  if (typeof globalThis.crypto?.getRandomValues === "function") {
+    const bytes = new Uint8Array(24);
+    globalThis.crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  return `${generateToken()}-${generateToken()}`;
+}
+
+export function shouldTriggerStopChallenge(
+  mode: "blocklist" | "lockdown",
+  settings: Pick<SettingsRecord, "stop_challenge" | "stop_challenge_lockdown" | "stop_challenge_focus"> | null | undefined
+): boolean {
+  if (!settings || settings.stop_challenge === "none") return false;
+  return (
+    (mode === "lockdown" && Boolean(settings.stop_challenge_lockdown)) ||
+    (mode === "blocklist" && Boolean(settings.stop_challenge_focus))
+  );
+}
+
+async function getSettingsUnlocked(): Promise<SettingsRecord> {
+  const stored = await storageGet("settings");
+  if (!stored || typeof stored !== "object") {
+    return { ...DEFAULT_SETTINGS };
+  }
+  return {
+    ...DEFAULT_SETTINGS,
+    ...stored,
+    stop_challenge_lockdown: stored.stop_challenge_lockdown ?? true,
+    stop_challenge_focus: stored.stop_challenge_focus ?? false,
+  };
+}
+
+async function getEffectiveChallengeSettings(session: ActiveSessionRecord): Promise<SettingsRecord> {
+  if (session.challenge_settings) {
+    return {
+      ...DEFAULT_SETTINGS,
+      ...session.challenge_settings,
+    };
+  }
+  return getSettingsUnlocked();
+}
+
+function challengeSnapshot(settings: SettingsRecord): SessionChallengeSnapshot {
+  return {
+    stop_challenge: settings.stop_challenge,
+    stop_challenge_lockdown: settings.stop_challenge_lockdown,
+    stop_challenge_focus: settings.stop_challenge_focus,
+    challenge_countdown_duration: settings.challenge_countdown_duration,
+    challenge_countdown_breathing: settings.challenge_countdown_breathing,
+  };
+}
+
+async function clearSessionScopedEphemera(): Promise<void> {
+  await setIfChanged("temporary_allowlist", []);
+  await setIfChanged("active_challenge", null);
+  await setIfChanged("stop_pass", null);
+  await setIfChanged("pending_temp_allow", null);
+  await chrome.alarms.clear(ALARM_TEMP_ALLOW_EXPIRY);
+}
+
+async function getActiveTemporaryAllows(): Promise<TemporaryAllowRecord[]> {
   const entries = await storageGet("temporary_allowlist");
   const now = Date.now();
   const active = (Array.isArray(entries) ? entries : []).filter((entry) =>
@@ -531,6 +687,7 @@ async function finalizeActiveSession(outcome: ArchivedOutcome): Promise<Archived
   };
   await pushHistory(archived);
   await storageSet("active_session", null);
+  await clearSessionScopedEphemera();
   return archived;
 }
 
@@ -592,6 +749,7 @@ export async function migrateStrayActiveSession(): Promise<ActiveSessionRecord |
   await storageSet("active_session", null);
   await clearAllRules();
   await chrome.alarms.clear(ALARM_SESSION_EXPIRY);
+  await clearSessionScopedEphemera();
   return null;
 }
 
@@ -615,6 +773,7 @@ async function activateScheduledSession(
 
   const blocklist = ((await storageGet("blocklist")) ?? []).map((entry) => entry.domain);
   const whitelist = ((await storageGet("whitelist")) ?? []).map((entry) => entry.domain);
+  const settings = await getSettingsUnlocked();
   const end = getScheduleBoundary(schedule, "end_time", now);
   const remaining = end ? Math.max(1, Math.ceil((end.getTime() - now.getTime()) / 1000)) : 1;
   const session: ActiveSessionRecord = {
@@ -628,6 +787,9 @@ async function activateScheduledSession(
     blocklist_snapshot: blocklist,
     whitelist_snapshot: whitelist,
     scheduled_schedule_id: schedule.id,
+    challenge_settings: challengeSnapshot(settings),
+    temp_allow_count: 0,
+    temporary_allows: [],
   };
 
   await storageSet("active_session", session);
@@ -758,9 +920,10 @@ async function applyBlockingStateUnlocked(): Promise<void> {
   }
 
   if (!session) {
-    // No active session — clear all rules
+    // No active session — clear all rules and session-scoped ephemera
     await clearAllRules();
     await chrome.alarms.clear(ALARM_SESSION_EXPIRY);
+    await clearSessionScopedEphemera();
     return;
   }
 
@@ -855,9 +1018,15 @@ export async function startSession(
     if (active) {
       throw new Error("A session is already active");
     }
+    if (!Number.isFinite(duration_minutes) || duration_minutes <= 0) {
+      throw new Error("Enter a valid number of minutes.");
+    }
+
+    await clearSessionScopedEphemera();
 
     const blocklist = ((await storageGet("blocklist")) ?? []).map((d) => d.domain);
     const whitelist = ((await storageGet("whitelist")) ?? []).map((d) => d.domain);
+    const settings = await getSettingsUnlocked();
 
     const newSession: ActiveSessionRecord = {
       id: Math.random().toString(36).substring(2, 11),
@@ -869,6 +1038,9 @@ export async function startSession(
       status: "active",
       blocklist_snapshot: blocklist,
       whitelist_snapshot: whitelist,
+      challenge_settings: challengeSnapshot(settings),
+      temp_allow_count: 0,
+      temporary_allows: [],
     };
 
     // The rules go in first, and the install is confirmed, before the session is
@@ -907,34 +1079,751 @@ export async function startSession(
   });
 }
 
-export async function stopSession(): Promise<null> {
+export async function stopSession(passToken?: string): Promise<null> {
   return withLock(async () => {
-  const active = await storageGet("active_session");
-  if (active) {
-    if (mirrorSession(active)) {
-      // Ending the desktop session from Chrome would be a free bypass of the
-      // desktop app's stop challenge. Clear the challenge this stop started so
-      // the popup does not get stuck re-showing it.
-      await setIfChanged("active_challenge", null);
-      throw new Error("This session was started in the Focus Block app. End it there.");
-    }
-    if (active.scheduled_schedule_id) {
-      const schedules = (await storageGet("schedules")) ?? [];
-      const schedule = schedules.find((item) => item.id === active.scheduled_schedule_id);
-      const endMinutes = schedule ? timeToMinutes(schedule.end_time) : null;
-      await setIfChanged(
-        "schedule_suppressed_until",
-        computeScheduleSuppression(endMinutes, active.planned_duration_sec, new Date())
-      );
-    }
+    const active = await storageGet("active_session");
+    if (active) {
+      if (mirrorSession(active)) {
+        // Ending the desktop session from Chrome would be a free bypass of the
+        // desktop app's stop challenge. Clear the challenge this stop started so
+        // the popup does not get stuck re-showing it.
+        await setIfChanged("active_challenge", null);
+        await setIfChanged("stop_pass", null);
+        throw new Error("This session was started in the Focus Block app. End it there.");
+      }
+
+      const challengeSettings = await getEffectiveChallengeSettings(active);
+      if (shouldTriggerStopChallenge(active.mode, challengeSettings)) {
+        const stopPass = await storageGet("stop_pass");
+        const now = Date.now();
+        const valid =
+          typeof passToken === "string" &&
+          passToken.length > 0 &&
+          Boolean(stopPass) &&
+          !stopPass!.used &&
+          stopPass!.token === passToken &&
+          stopPass!.session_id === active.id &&
+          now <= stopPass!.expires_at;
+
+        if (!valid) {
+          if (
+            stopPass &&
+            (stopPass.used || stopPass.session_id !== active.id || now > stopPass.expires_at)
+          ) {
+            await setIfChanged("stop_pass", null);
+          }
+          throw new Error("A valid stop challenge pass is required to end this session.");
+        }
+        await storageSet("stop_pass", { ...stopPass!, used: true });
+      }
+
+      if (active.scheduled_schedule_id) {
+        const schedules = (await storageGet("schedules")) ?? [];
+        const schedule = schedules.find((item) => item.id === active.scheduled_schedule_id);
+        const endMinutes = schedule ? timeToMinutes(schedule.end_time) : null;
+        await setIfChanged(
+          "schedule_suppressed_until",
+          computeScheduleSuppression(endMinutes, active.planned_duration_sec, new Date())
+        );
+      }
 
       // The one shared finalize transition; expiry uses it with "completed".
       await finalizeActiveSession("stopped");
-
-      await setIfChanged("active_challenge", null);
       await applyBlockingStateUnlocked();
     }
     return null;
+  });
+}
+
+// ── Worker-owned challenges, temporary allows, schedules & settings ──────────
+
+export type ChallengeProof =
+  | { type: "countdown" }
+  | { type: "typing"; text: string }
+  | { type: "pattern"; sequence: number[] }
+  | { type: "math"; answers: { a: number; b: number; op: "mul" | "sub"; answer: number }[] }
+  | { type: "reflection"; text: string }
+  | { type: "bypass"; clicks: number };
+
+export interface StopPassView {
+  token: string;
+  session_id: string;
+  expires_at: number;
+}
+
+export async function mintChallenge(): Promise<ActiveChallenge> {
+  return withLock(async () => {
+    const active = await storageGet("active_session");
+    if (!active || active.status !== "active") {
+      throw new Error("No active session.");
+    }
+    if (mirrorSession(active)) {
+      throw new Error("This session was started in the Focus Block app. End it there.");
+    }
+    const challengeSettings = await getEffectiveChallengeSettings(active);
+    if (!shouldTriggerStopChallenge(active.mode, challengeSettings)) {
+      throw new Error("No stop challenge is required for this session.");
+    }
+
+    const now = Date.now();
+    const existing = await storageGet("active_challenge");
+    if (
+      existing &&
+      existing.status === "pending" &&
+      existing.session_id === active.id &&
+      existing.expires_at > now
+    ) {
+      return existing;
+    }
+
+    let challengeType = challengeSettings.stop_challenge;
+    if (challengeType === "random") {
+      challengeType = CHALLENGE_TYPES[Math.floor(Math.random() * CHALLENGE_TYPES.length)];
+    }
+    if (!CHALLENGE_TYPES.includes(challengeType as (typeof CHALLENGE_TYPES)[number])) {
+      throw new Error("Unsupported stop challenge type.");
+    }
+
+    const challenge: ActiveChallenge = {
+      id: generateToken(),
+      session_id: active.id,
+      type: challengeType,
+      status: "pending",
+      minted_at: now,
+      expires_at: now + CHALLENGE_TTL_MS,
+      ...(challengeType === "countdown"
+        ? { countdown_duration_sec: challengeSettings.challenge_countdown_duration || 30 }
+        : {}),
+    };
+    await storageSet("active_challenge", challenge);
+    await setIfChanged("stop_pass", null);
+    return challenge;
+  });
+}
+
+function isValidReflectionText(text: string): boolean {
+  if (text.length < 80 || text.length > 400) return false;
+  if (/(.)\1{3,}/.test(text)) return false;
+  const words = text.toLowerCase().split(/\s+/).filter((w) => w.length > 0);
+  if (words.length < 15) return false;
+  return new Set(words).size / words.length >= 0.5;
+}
+
+function verifyChallengeProof(challenge: ActiveChallenge, proof: ChallengeProof | undefined): void {
+  if (!proof || typeof proof !== "object") {
+    throw new Error("Challenge completion proof is required.");
+  }
+
+  if (proof.type === "bypass") {
+    if (typeof proof.clicks !== "number" || proof.clicks < 5) {
+      throw new Error("Challenge bypass requirements not met.");
+    }
+    return;
+  }
+
+  if (proof.type !== challenge.type) {
+    throw new Error("Challenge proof type does not match active challenge.");
+  }
+
+  switch (proof.type) {
+    case "countdown": {
+      const waitMs = (challenge.countdown_duration_sec ?? 30) * 1000;
+      if (Date.now() < challenge.minted_at + waitMs) {
+        throw new Error("Countdown challenge is not finished yet.");
+      }
+      return;
+    }
+    case "typing": {
+      if (typeof proof.text !== "string" || proof.text !== TYPING_CHALLENGE_TEXT) {
+        throw new Error("Typing challenge text does not match.");
+      }
+      return;
+    }
+    case "reflection": {
+      if (typeof proof.text !== "string" || !isValidReflectionText(proof.text)) {
+        throw new Error("Reflection challenge requirements are not met.");
+      }
+      return;
+    }
+    case "pattern": {
+      const valid =
+        Array.isArray(proof.sequence) &&
+        proof.sequence.length === 10 &&
+        proof.sequence.every((n) => Number.isInteger(n) && n >= 0 && n <= 8);
+      if (!valid) {
+        throw new Error("Pattern challenge is not completed.");
+      }
+      return;
+    }
+    case "math": {
+      const valid =
+        Array.isArray(proof.answers) &&
+        proof.answers.length === 3 &&
+        proof.answers.every((item) => {
+          if (!item || typeof item !== "object") return false;
+          if (!Number.isInteger(item.a) || !Number.isInteger(item.b) || !Number.isInteger(item.answer)) {
+            return false;
+          }
+          if (item.op === "mul") {
+            return item.a >= 10 && item.a <= 99 && item.b >= 2 && item.b <= 9 && item.answer === item.a * item.b;
+          }
+          if (item.op === "sub") {
+            return item.a >= 100 && item.a <= 999 && item.b >= 10 && item.b <= 99 && item.answer === item.a - item.b;
+          }
+          return false;
+        });
+      if (!valid) {
+        throw new Error("Math challenge answers are incorrect.");
+      }
+      return;
+    }
+  }
+}
+
+export async function verifyChallenge(proof: ChallengeProof): Promise<StopPassView> {
+  return withLock(async () => {
+    const active = await storageGet("active_session");
+    if (!active || active.status !== "active") {
+      throw new Error("No active session.");
+    }
+    if (mirrorSession(active)) {
+      throw new Error("This session was started in the Focus Block app. End it there.");
+    }
+
+    const challenge = await storageGet("active_challenge");
+    if (!challenge || challenge.status !== "pending") {
+      throw new Error("No pending stop challenge. Start the stop challenge first.");
+    }
+    if (challenge.session_id !== active.id) {
+      await setIfChanged("active_challenge", null);
+      throw new Error("Stop challenge belongs to a different session.");
+    }
+    const now = Date.now();
+    if (now > challenge.expires_at) {
+      await setIfChanged("active_challenge", null);
+      throw new Error("Stop challenge expired. Please try again.");
+    }
+
+    verifyChallengeProof(challenge, proof);
+
+    await storageSet("active_challenge", { ...challenge, status: "passed" });
+    const pass: StopPassRecord = {
+      token: generateSecretToken(),
+      session_id: active.id,
+      challenge_id: challenge.id,
+      issued_at: now,
+      expires_at: now + STOP_PASS_TTL_MS,
+      used: false,
+    };
+    await storageSet("stop_pass", pass);
+
+    return {
+      token: pass.token,
+      session_id: pass.session_id,
+      expires_at: pass.expires_at,
+    };
+  });
+}
+
+export async function cancelChallenge(): Promise<null> {
+  return withLock(async () => {
+    await setIfChanged("active_challenge", null);
+    await setIfChanged("stop_pass", null);
+    return null;
+  });
+}
+
+export type TemporaryAllowUnit = "seconds" | "minutes" | "hours";
+
+export interface TemporaryAllowPrepareResult {
+  attempt_id: string;
+  wait_sec: number;
+  ready_at: number;
+  used_count: number;
+  max_count: number;
+  remaining_count: number;
+}
+
+export function computeTemporaryAllowWaitSec(usedCount: number): number {
+  const clamped = Math.max(0, Math.floor(usedCount));
+  return Math.min(
+    TEMP_ALLOW_WAIT_CEILING_SEC,
+    TEMP_ALLOW_WAIT_BASE_SEC + clamped * TEMP_ALLOW_WAIT_STEP_SEC
+  );
+}
+
+export function validateTemporaryAllowDuration(
+  value: number,
+  unit: TemporaryAllowUnit
+): number {
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error("Choose a whole-number duration of at least 1.");
+  }
+  switch (unit) {
+    case "seconds":
+      if (value > 60) throw new Error("Seconds duration must be between 1 and 60.");
+      return value;
+    case "minutes":
+      if (value > 60) throw new Error("Minutes duration must be between 1 and 60.");
+      return value * 60;
+    case "hours":
+      if (value > 24) throw new Error("Hours duration must be between 1 and 24.");
+      return value * 3600;
+    default:
+      throw new Error("Choose seconds, minutes, or hours.");
+  }
+}
+
+export function normalizeDomainInput(input: string): string | null {
+  let str = input.trim().toLowerCase();
+  if (!str) return null;
+
+  if (str.startsWith("*")) {
+    const matchText = str.slice(1).trim();
+    if (!isValidStoredDomain(`*${matchText}`)) return null;
+    return `*${matchText}`;
+  }
+
+  if (str.startsWith("http://")) str = str.slice(7);
+  else if (str.startsWith("https://")) str = str.slice(8);
+
+  const slashIndex = str.indexOf("/");
+  if (slashIndex !== -1) str = str.slice(0, slashIndex);
+  const queryIndex = str.indexOf("?");
+  if (queryIndex !== -1) str = str.slice(0, queryIndex);
+  const hashIndex = str.indexOf("#");
+  if (hashIndex !== -1) str = str.slice(0, hashIndex);
+  const colonIndex = str.indexOf(":");
+  if (colonIndex !== -1) str = str.slice(0, colonIndex);
+  if (str.startsWith("www.")) str = str.slice(4);
+
+  if (!isValidStoredDomain(str)) return null;
+  return str;
+}
+
+function activeSessionUsedAllowCount(session: ActiveSessionRecord): number {
+  return session.temp_allow_count ?? session.temporary_allows?.length ?? 0;
+}
+
+export async function listTemporaryAllows(): Promise<TemporaryAllowRecord[]> {
+  return withLock(async () => {
+    const active = await storageGet("active_session");
+    if (!active || active.status !== "active") {
+      await setIfChanged("temporary_allowlist", []);
+      await chrome.alarms.clear(ALARM_TEMP_ALLOW_EXPIRY);
+      return [];
+    }
+    const before = ((await storageGet("temporary_allowlist")) ?? []).length;
+    const entries = await getActiveTemporaryAllows();
+    if (entries.length !== before) {
+      await applyBlockingStateUnlocked();
+    }
+    return entries;
+  });
+}
+
+export async function prepareTemporaryAllow(): Promise<TemporaryAllowPrepareResult> {
+  return withLock(async () => {
+    const active = await storageGet("active_session");
+    if (!active || active.status !== "active") {
+      throw new Error("Start a focus session before adding a temporary allow.");
+    }
+    if (mirrorSession(active)) {
+      throw new Error("This session was started in the Focus Block app. Manage temporary allows there.");
+    }
+
+    const usedCount = activeSessionUsedAllowCount(active);
+    if (usedCount >= MAX_TEMPORARY_ALLOWS_PER_SESSION) {
+      throw new Error(
+        `Temporary allow limit reached (${usedCount} of ${MAX_TEMPORARY_ALLOWS_PER_SESSION} used in this session). Stop the session to make more changes.`
+      );
+    }
+
+    const waitSec = computeTemporaryAllowWaitSec(usedCount);
+    const now = Date.now();
+    const attempt: PendingTempAllowAttempt = {
+      id: generateToken(),
+      session_id: active.id,
+      wait_sec: waitSec,
+      created_at: now,
+      ready_at: now + waitSec * 1000,
+      expires_at: now + waitSec * 1000 + TEMP_ALLOW_ATTEMPT_TTL_MS,
+    };
+    await storageSet("pending_temp_allow", attempt);
+
+    return {
+      attempt_id: attempt.id,
+      wait_sec: waitSec,
+      ready_at: attempt.ready_at,
+      used_count: usedCount,
+      max_count: MAX_TEMPORARY_ALLOWS_PER_SESSION,
+      remaining_count: MAX_TEMPORARY_ALLOWS_PER_SESSION - usedCount,
+    };
+  });
+}
+
+export async function addTemporaryAllow(params: {
+  domain: string;
+  duration_value: number;
+  duration_unit: TemporaryAllowUnit;
+  reason: string;
+  attempt_id: string;
+}): Promise<TemporaryAllowRecord> {
+  return withLock(async () => {
+    const active = await storageGet("active_session");
+    if (!active || active.status !== "active") {
+      throw new Error("Start a focus session before adding a temporary allow.");
+    }
+    if (mirrorSession(active)) {
+      throw new Error("This session was started in the Focus Block app. Manage temporary allows there.");
+    }
+
+    const usedCount = activeSessionUsedAllowCount(active);
+    if (usedCount >= MAX_TEMPORARY_ALLOWS_PER_SESSION) {
+      throw new Error(
+        `Temporary allow limit reached (${usedCount} of ${MAX_TEMPORARY_ALLOWS_PER_SESSION} used in this session). Stop the session to make more changes.`
+      );
+    }
+
+    const attempt = await storageGet("pending_temp_allow");
+    if (
+      !attempt ||
+      attempt.session_id !== active.id ||
+      typeof params.attempt_id !== "string" ||
+      attempt.id !== params.attempt_id
+    ) {
+      throw new Error("Temporary allow wait must be started and completed before adding a site.");
+    }
+
+    const now = Date.now();
+    if (now > attempt.expires_at) {
+      await setIfChanged("pending_temp_allow", null);
+      throw new Error("Temporary allow attempt expired. Start the wait again.");
+    }
+    if (now < attempt.ready_at) {
+      const remaining = Math.ceil((attempt.ready_at - now) / 1000);
+      throw new Error(`Wait ${remaining}s more before adding a temporary allow.`);
+    }
+
+    const norm = typeof params.domain === "string" ? normalizeDomainInput(params.domain) : null;
+    if (!norm) {
+      throw new Error("Enter a valid site or wildcard such as *game.");
+    }
+
+    const reason = typeof params.reason === "string" ? params.reason.trim() : "";
+    if (!reason) {
+      throw new Error("Enter a written reason for this temporary allow.");
+    }
+    if (reason.length > 500) {
+      throw new Error("Reason must be 500 characters or fewer.");
+    }
+
+    const durationSec = validateTemporaryAllowDuration(params.duration_value, params.duration_unit);
+    const sessionEndMs = Date.parse(active.started_at) + active.planned_duration_sec * 1000;
+    const requestedExpiresAt = now + durationSec * 1000;
+    const expiresAt =
+      Number.isFinite(sessionEndMs) && sessionEndMs > now
+        ? Math.min(requestedExpiresAt, sessionEndMs)
+        : requestedExpiresAt;
+
+    const currentActive = await getActiveTemporaryAllows();
+    const createdAt = new Date(now).toISOString();
+    const entry: TemporaryAllowRecord = {
+      id: `temp-${now}-${generateToken().slice(0, 8)}`,
+      domain: norm,
+      reason,
+      created_at: createdAt,
+      duration_sec: durationSec,
+      expires_at: expiresAt,
+    };
+
+    const existingLogs = Array.isArray(active.temporary_allows) ? active.temporary_allows : [];
+    const updatedSession: ActiveSessionRecord = {
+      ...active,
+      temp_allow_count: usedCount + 1,
+      temporary_allows: [
+        ...existingLogs,
+        {
+          id: entry.id,
+          domain: norm,
+          reason,
+          granted_at: createdAt,
+          duration_sec: durationSec,
+        },
+      ],
+    };
+
+    await storageSet("active_session", updatedSession);
+    await storageSet("temporary_allowlist", [...currentActive, entry]);
+    await setIfChanged("pending_temp_allow", null);
+    await applyBlockingStateUnlocked();
+    return entry;
+  });
+}
+
+export async function removeTemporaryAllow(id: string): Promise<null> {
+  return withLock(async () => {
+    if (typeof id !== "string" || !id) {
+      throw new Error("Missing temporary allow id.");
+    }
+    const entries = (await storageGet("temporary_allowlist")) ?? [];
+    await storageSet(
+      "temporary_allowlist",
+      entries.filter((entry) => entry.id !== id)
+    );
+    await applyBlockingStateUnlocked();
+    return null;
+  });
+}
+
+// ── Schedule CRUD (worker-owned) ─────────────────────────────────────────────
+
+const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
+
+function isDateKey(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(year, month - 1, day);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+}
+
+function normalizeDays(days: number[]): number[] {
+  return [...new Set(days.filter((day) => Number.isInteger(day) && day >= 0 && day <= 6))].sort((a, b) => a - b);
+}
+
+function dateRangesOverlap(firstEndsOn: string | null | undefined, secondEndsOn: string | null): boolean {
+  const today = localDateKey(new Date());
+  const first = firstEndsOn ?? null;
+  return (first === null || first >= today) && (secondEndsOn === null || secondEndsOn >= today);
+}
+
+function validateScheduleInput(
+  startTime: string,
+  endTime: string,
+  daysOfWeek: number[],
+  endsOn: string | null,
+  existingSchedules: Schedule[],
+  excludedId?: string
+): { days: number[]; endsOn: string | null } {
+  const start = timeToMinutes(startTime);
+  const end = timeToMinutes(endTime);
+  if (start === null || end === null) throw new Error("Enter valid start and end times.");
+  if (start >= end) throw new Error("End time must be after start time.");
+
+  const days = normalizeDays(daysOfWeek);
+  if (days.length === 0) throw new Error("Choose at least one day.");
+
+  if (endsOn !== null) {
+    if (!isDateKey(endsOn)) throw new Error("Choose a valid end date.");
+    if (endsOn < localDateKey(new Date())) throw new Error("End date cannot be in the past.");
+  }
+
+  const overlap = existingSchedules.find((schedule) => {
+    if (schedule.id === excludedId) return false;
+    const existingStart = timeToMinutes(schedule.start_time);
+    const existingEnd = timeToMinutes(schedule.end_time);
+    return (
+      existingStart !== null &&
+      existingEnd !== null &&
+      start < existingEnd &&
+      end > existingStart &&
+      scheduleDays(schedule).some((day) => days.includes(day)) &&
+      dateRangesOverlap(schedule.ends_on, endsOn)
+    );
+  });
+
+  if (overlap) {
+    throw new Error(`Schedule overlaps with ${overlap.start_time}–${overlap.end_time} on one or more selected days.`);
+  }
+
+  return { days, endsOn };
+}
+
+export async function createSchedule(params: {
+  start_time: string;
+  end_time: string;
+  mode: "blocklist" | "lockdown";
+  days_of_week?: number[];
+  ends_on?: string | null;
+}): Promise<Schedule> {
+  return withLock(async () => {
+    const schedules = (await storageGet("schedules")) ?? [];
+    const { days, endsOn } = validateScheduleInput(
+      params.start_time,
+      params.end_time,
+      params.days_of_week ?? ALL_DAYS,
+      params.ends_on ?? null,
+      schedules
+    );
+
+    const schedule: Schedule = {
+      id: `schedule-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      start_time: params.start_time,
+      end_time: params.end_time,
+      mode: params.mode === "lockdown" ? "lockdown" : "blocklist",
+      days_of_week: days,
+      ends_on: endsOn,
+    };
+
+    const active = await storageGet("active_session");
+    if (active && active.status === "active" && getCurrentSchedule([schedule]) !== null) {
+      throw new Error(
+        "Cannot create an immediately active schedule while a focus session is running. Stop the session first."
+      );
+    }
+
+    await storageSet("schedules", [...schedules, schedule]);
+    await applyBlockingStateUnlocked();
+    return schedule;
+  });
+}
+
+export async function updateSchedule(params: {
+  id: string;
+  start_time: string;
+  end_time: string;
+  mode: "blocklist" | "lockdown";
+  days_of_week: number[];
+  ends_on: string | null;
+}): Promise<Schedule> {
+  return withLock(async () => {
+    const schedules = (await storageGet("schedules")) ?? [];
+    if (!schedules.some((schedule) => schedule.id === params.id)) {
+      throw new Error("Schedule no longer exists.");
+    }
+
+    const active = await storageGet("active_session");
+    if (active && active.status === "active" && active.scheduled_schedule_id === params.id) {
+      throw new Error("Cannot edit this schedule while its session is active. Stop the session first.");
+    }
+
+    const { days, endsOn } = validateScheduleInput(
+      params.start_time,
+      params.end_time,
+      params.days_of_week,
+      params.ends_on,
+      schedules,
+      params.id
+    );
+
+    const updated: Schedule = {
+      id: params.id,
+      start_time: params.start_time,
+      end_time: params.end_time,
+      mode: params.mode === "lockdown" ? "lockdown" : "blocklist",
+      days_of_week: days,
+      ends_on: endsOn,
+    };
+
+    if (active && active.status === "active" && getCurrentSchedule([updated]) !== null) {
+      throw new Error(
+        "Cannot move a schedule into an active window while a focus session is running. Stop the session first."
+      );
+    }
+
+    await storageSet(
+      "schedules",
+      schedules.map((schedule) => (schedule.id === params.id ? updated : schedule))
+    );
+    await applyBlockingStateUnlocked();
+    return updated;
+  });
+}
+
+export async function deleteSchedule(id: string): Promise<null> {
+  return withLock(async () => {
+    const active = await storageGet("active_session");
+    if (active && active.status === "active" && active.scheduled_schedule_id === id) {
+      throw new Error("Cannot delete this schedule while its session is active. Stop the session first.");
+    }
+
+    const schedules = (await storageGet("schedules")) ?? [];
+    await storageSet(
+      "schedules",
+      schedules.filter((schedule) => schedule.id !== id)
+    );
+    await applyBlockingStateUnlocked();
+    return null;
+  });
+}
+
+// ── Settings, History & Sync-error (worker-owned) ────────────────────────────
+
+export async function updateSettings(input: Partial<SettingsRecord>): Promise<SettingsRecord> {
+  return withLock(async () => {
+    if (!input || typeof input !== "object") {
+      throw new Error("Invalid settings payload.");
+    }
+    const current = await getSettingsUnlocked();
+    const stopChallenge =
+      typeof input.stop_challenge === "string" ? input.stop_challenge : current.stop_challenge;
+    if (!VALID_STOP_CHALLENGES.includes(stopChallenge as (typeof VALID_STOP_CHALLENGES)[number])) {
+      throw new Error("Unsupported stop challenge type.");
+    }
+    const countdownDuration =
+      input.challenge_countdown_duration !== undefined
+        ? input.challenge_countdown_duration
+        : current.challenge_countdown_duration;
+    if (!Number.isInteger(countdownDuration) || countdownDuration < 1 || countdownDuration > 3600) {
+      throw new Error("Choose a valid countdown duration.");
+    }
+
+    const next: SettingsRecord = {
+      auto_start: typeof input.auto_start === "boolean" ? input.auto_start : current.auto_start,
+      block_windows_services:
+        typeof input.block_windows_services === "boolean"
+          ? input.block_windows_services
+          : current.block_windows_services,
+      stop_challenge: stopChallenge,
+      stop_challenge_lockdown:
+        typeof input.stop_challenge_lockdown === "boolean"
+          ? input.stop_challenge_lockdown
+          : current.stop_challenge_lockdown,
+      stop_challenge_focus:
+        typeof input.stop_challenge_focus === "boolean"
+          ? input.stop_challenge_focus
+          : current.stop_challenge_focus,
+      challenge_countdown_duration: countdownDuration,
+      challenge_countdown_breathing:
+        typeof input.challenge_countdown_breathing === "boolean"
+          ? input.challenge_countdown_breathing
+          : current.challenge_countdown_breathing,
+    };
+
+    const active = await storageGet("active_session");
+    if (active && active.status === "active") {
+      const challengeChanged =
+        next.stop_challenge !== current.stop_challenge ||
+        next.stop_challenge_lockdown !== current.stop_challenge_lockdown ||
+        next.stop_challenge_focus !== current.stop_challenge_focus ||
+        next.challenge_countdown_duration !== current.challenge_countdown_duration ||
+        next.challenge_countdown_breathing !== current.challenge_countdown_breathing;
+      if (challengeChanged) {
+        throw new Error(
+          "Cannot change stop challenge settings while a focus session is active. Stop the session first."
+        );
+      }
+    }
+
+    await storageSet("settings", next);
+    return next;
+  });
+}
+
+export async function clearHistory(): Promise<null> {
+  return withLock(async () => {
+    await storageSet("history", []);
+    return null;
+  });
+}
+
+export async function takeSyncError(): Promise<string | null> {
+  return withLock(async () => {
+    const message = await storageGet("sync_error");
+    if (message) {
+      await storageSet("sync_error", null);
+    }
+    return message ?? null;
   });
 }
 
@@ -1185,9 +2074,20 @@ async function handleBackgroundMessage(message: unknown): Promise<unknown> {
     mode?: string;
     duration_minutes?: number;
     preset_id?: string;
+    pass_token?: string;
+    proof?: ChallengeProof;
     policy?: NativePolicy;
     domain?: string;
-    id?: number;
+    id?: number | string;
+    duration_value?: number;
+    duration_unit?: TemporaryAllowUnit;
+    reason?: string;
+    attempt_id?: string;
+    start_time?: string;
+    end_time?: string;
+    days_of_week?: number[];
+    ends_on?: string | null;
+    settings?: Partial<SettingsRecord>;
   };
   switch (request?.type) {
     case "session:start":
@@ -1197,9 +2097,54 @@ async function handleBackgroundMessage(message: unknown): Promise<unknown> {
         request.preset_id
       );
     case "session:stop":
-      return stopSession();
+      return stopSession(request.pass_token);
     case "session:expire":
       return expireSession().then(() => null);
+    case "challenge:mint":
+      return mintChallenge();
+    case "challenge:verify":
+      return verifyChallenge(request.proof as ChallengeProof);
+    case "challenge:cancel":
+      return cancelChallenge();
+    case "tempAllow:list":
+      return listTemporaryAllows();
+    case "tempAllow:prepare":
+      return prepareTemporaryAllow();
+    case "tempAllow:add":
+      return addTemporaryAllow({
+        domain: String(request.domain ?? ""),
+        duration_value: Number(request.duration_value),
+        duration_unit: request.duration_unit as TemporaryAllowUnit,
+        reason: String(request.reason ?? ""),
+        attempt_id: String(request.attempt_id ?? ""),
+      });
+    case "tempAllow:remove":
+      return removeTemporaryAllow(String(request.id ?? ""));
+    case "schedule:create":
+      return createSchedule({
+        start_time: String(request.start_time ?? ""),
+        end_time: String(request.end_time ?? ""),
+        mode: request.mode === "lockdown" ? "lockdown" : "blocklist",
+        days_of_week: Array.isArray(request.days_of_week) ? request.days_of_week : undefined,
+        ends_on: request.ends_on ?? null,
+      });
+    case "schedule:update":
+      return updateSchedule({
+        id: String(request.id ?? ""),
+        start_time: String(request.start_time ?? ""),
+        end_time: String(request.end_time ?? ""),
+        mode: request.mode === "lockdown" ? "lockdown" : "blocklist",
+        days_of_week: Array.isArray(request.days_of_week) ? request.days_of_week : [],
+        ends_on: request.ends_on ?? null,
+      });
+    case "schedule:delete":
+      return deleteSchedule(String(request.id ?? ""));
+    case "settings:update":
+      return updateSettings(request.settings ?? {});
+    case "history:clear":
+      return clearHistory();
+    case "sync:take-error":
+      return takeSyncError();
     case "native:check":
       return checkNativePolicy();
     case "native:policy":
@@ -1210,7 +2155,11 @@ async function handleBackgroundMessage(message: unknown): Promise<unknown> {
     case "list:remove-blocklist":
     case "list:add-whitelist":
     case "list:remove-whitelist":
-      return mutateSiteList(request);
+      return mutateSiteList({
+        type: request.type,
+        domain: request.domain,
+        id: typeof request.id === "number" ? request.id : undefined,
+      });
     default:
       throw new Error(`Unknown background message type`);
   }
@@ -1283,8 +2232,8 @@ function mirrorSession(
  */
 async function clearMirror(): Promise<void> {
   await storageSet("active_session", null);
-  await setIfChanged("active_challenge", null);
   await setIfChanged("mirror_unverified_since", null);
+  await clearSessionScopedEphemera();
 }
 
 /** True once a mirror's keep-alive lease has run out; the desktop may be gone. */

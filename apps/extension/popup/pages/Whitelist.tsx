@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
-import { ipc, DomainEntry, TemporaryAllowEntry } from "../lib/ipc";
+import {
+  ipc,
+  DomainEntry,
+  TemporaryAllowEntry,
+  TemporaryAllowPrepareResult,
+  TemporaryAllowUnit,
+} from "../lib/ipc";
 import { Clock, Plus, Trash } from "@phosphor-icons/react";
 
 function remainingTime(expiresAt: number, now: number): string {
@@ -56,8 +62,14 @@ export default function Whitelist() {
   const [domains, setDomains] = useState<DomainEntry[]>([]);
   const [temporaryAllows, setTemporaryAllows] = useState<TemporaryAllowEntry[]>([]);
   const [newDomain, setNewDomain] = useState("");
-  const [tempDuration, setTempDuration] = useState(15);
-  const [showTempModal, setShowTempModal] = useState(false);
+  const [tempAttempt, setTempAttempt] = useState<TemporaryAllowPrepareResult | null>(null);
+  const [tempStep, setTempStep] = useState<"wait" | "form" | null>(null);
+  const [tempDomain, setTempDomain] = useState("");
+  const [tempDurationValue, setTempDurationValue] = useState(15);
+  const [tempDurationUnit, setTempDurationUnit] = useState<TemporaryAllowUnit>("minutes");
+  const [tempReason, setTempReason] = useState("");
+  const [tempModalError, setTempModalError] = useState<string | null>(null);
+  const [submittingTemp, setSubmittingTemp] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
 
@@ -79,16 +91,44 @@ export default function Whitelist() {
     ipc.takeSyncError().then((message) => {
       if (message) setError(message);
     }).catch(() => undefined);
-    const interval = window.setInterval(() => setNow(Date.now()), 1000);
+    const interval = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(interval);
   }, []);
 
   useEffect(() => {
-    const expired = temporaryAllows.filter((entry) => entry.expires_at <= now);
-    if (expired.length === 0) return;
-    setTemporaryAllows((entries) => entries.filter((entry) => entry.expires_at > now));
-    void Promise.all(expired.map((entry) => ipc.removeTemporaryAllow(entry.id))).catch(console.error);
+    if (temporaryAllows.some((entry) => entry.expires_at <= now)) {
+      void fetchDomains();
+    }
   }, [now, temporaryAllows]);
+
+  useEffect(() => {
+    if (tempStep === "wait" && tempAttempt && now >= tempAttempt.ready_at) {
+      setTempStep("form");
+    }
+  }, [now, tempAttempt, tempStep]);
+
+  const closeTempModal = () => {
+    setTempStep(null);
+    setTempAttempt(null);
+    setTempModalError(null);
+    setTempReason("");
+  };
+
+  const handleStartTempAllow = async () => {
+    setError(null);
+    setTempModalError(null);
+    try {
+      const attempt = await ipc.prepareTemporaryAllow();
+      setTempAttempt(attempt);
+      setTempDomain(newDomain.trim());
+      setTempDurationValue(15);
+      setTempDurationUnit("minutes");
+      setTempReason("");
+      setTempStep(attempt.wait_sec <= 0 ? "form" : "wait");
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,20 +145,45 @@ export default function Whitelist() {
 
   const handleTempAllow = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!Number.isInteger(tempDuration) || tempDuration <= 0) {
-      setError("Enter whole number of minutes.");
+    if (!tempAttempt) return;
+    if (!tempDomain.trim()) {
+      setTempModalError("Enter a site or wildcard such as *game.");
       return;
     }
-    setError(null);
+    const maxForUnit = tempDurationUnit === "hours" ? 24 : 60;
+    if (!Number.isInteger(tempDurationValue) || tempDurationValue < 1 || tempDurationValue > maxForUnit) {
+      setTempModalError(`Enter a whole number between 1 and ${maxForUnit} ${tempDurationUnit}.`);
+      return;
+    }
+    if (!tempReason.trim()) {
+      setTempModalError("Enter a written reason for this temporary allow.");
+      return;
+    }
+
+    setTempModalError(null);
+    setSubmittingTemp(true);
     try {
-      await ipc.addTemporaryAllow(newDomain, tempDuration);
+      await ipc.addTemporaryAllow(
+        tempDomain,
+        tempDurationValue,
+        tempDurationUnit,
+        tempReason,
+        tempAttempt.attempt_id
+      );
       setNewDomain("");
-      setShowTempModal(false);
+      closeTempModal();
       await fetchDomains();
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e));
+      setTempModalError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSubmittingTemp(false);
     }
   };
+
+  const waitRemainingSec =
+    tempAttempt && tempStep === "wait"
+      ? Math.max(0, Math.ceil((tempAttempt.ready_at - now) / 1000))
+      : 0;
 
   return (
     <div style={{ padding: "20px", maxWidth: "380px" }}>
@@ -149,14 +214,7 @@ export default function Whitelist() {
           </button>
           <button
             type="button"
-            onClick={() => {
-              if (!newDomain.trim()) {
-                setError("Enter a site first.");
-                return;
-              }
-              setError(null);
-              setShowTempModal(true);
-            }}
+            onClick={() => void handleStartTempAllow()}
             style={{ ...addButtonStyle, flex: 1, justifyContent: "center" }}
           >
             <Clock size={13} weight="bold" /> Temp Allow
@@ -170,37 +228,84 @@ export default function Whitelist() {
         </div>
       )}
 
-      {showTempModal && (
+      {tempStep && tempAttempt && (
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="temporary-allow-title"
           style={{ position: "fixed", inset: 0, zIndex: 10, display: "flex", alignItems: "center", justifyContent: "center", padding: "20px", background: "rgba(0, 0, 0, 0.35)" }}
         >
-          <form onSubmit={handleTempAllow} style={{ width: "100%", maxWidth: "300px", padding: "18px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "12px", boxShadow: "0 12px 32px rgba(0, 0, 0, 0.2)" }}>
-            <h2 id="temporary-allow-title" style={{ margin: 0, fontSize: "15px", color: "var(--color-vast)" }}>Temporary Allow</h2>
-            <p style={{ margin: "6px 0 14px", fontSize: "12px", color: "var(--color-neutral-500)", overflowWrap: "anywhere" }}>
-              Allow <strong>{newDomain}</strong> for how long?
-            </p>
-            <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", background: "var(--color-surface)", padding: "4px 12px", borderRadius: "100px", border: "1px solid var(--color-neutral-200)" }}>
+          {tempStep === "wait" ? (
+            <div style={{ width: "100%", maxWidth: "310px", padding: "18px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "12px", boxShadow: "0 12px 32px rgba(0, 0, 0, 0.2)", textAlign: "center" }}>
+              <h2 id="temporary-allow-title" style={{ margin: 0, fontSize: "15px", color: "var(--color-vast)" }}>
+                Temporary Allow ({tempAttempt.used_count + 1} of {tempAttempt.max_count})
+              </h2>
+              <p style={{ margin: "8px 0 14px", fontSize: "12px", color: "var(--color-neutral-500)", lineHeight: 1.45 }}>
+                Wait before granting a temporary exception. Closing this popup resets the wait.
+              </p>
+              <div style={{ fontSize: "36px", fontWeight: 700, color: "var(--color-fathom)", fontVariantNumeric: "tabular-nums", margin: "8px 0 14px" }}>
+                {waitRemainingSec}s
+              </div>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+                <button type="button" onClick={closeTempModal} style={{ ...addButtonStyle, background: "#e6e6df", color: "var(--color-vast)" }}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={handleTempAllow} style={{ width: "100%", maxWidth: "310px", padding: "18px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "12px", boxShadow: "0 12px 32px rgba(0, 0, 0, 0.2)" }}>
+              <h2 id="temporary-allow-title" style={{ margin: 0, fontSize: "15px", color: "var(--color-vast)" }}>
+                Temporary Allow ({tempAttempt.used_count + 1} of {tempAttempt.max_count})
+              </h2>
+              <p style={{ margin: "6px 0 12px", fontSize: "12px", color: "var(--color-neutral-500)" }}>
+                Choose the site, how long to allow it, and why you need it.
+              </p>
               <input
-                type="number"
-                min={1}
-                step={1}
-                value={tempDuration}
-                onChange={(e) => setTempDuration(Number(e.target.value))}
+                type="text"
+                value={tempDomain}
+                onChange={(e) => { setTempDomain(e.target.value); setTempModalError(null); }}
+                placeholder="e.g. github.com or *game"
+                aria-label="Temporary allow site"
                 autoFocus
-                aria-label="Temporary allow duration in minutes"
-                style={{ width: "50px", border: "none", outline: "none", background: "transparent", fontSize: "16px", fontWeight: 600, color: "var(--color-vast)", textAlign: "center", fontFamily: "var(--font-sans)" }}
+                style={{ ...inputStyle(false), width: "100%", boxSizing: "border-box", marginBottom: "10px" }}
               />
-              <span style={{ fontSize: "14px", color: "var(--color-vast)", fontWeight: 600 }}>minutes</span>
-            </div>
-            {error && <div role="alert" style={{ marginTop: "10px", fontSize: "12px", color: "var(--color-pulse)" }}>{error}</div>}
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "16px" }}>
-              <button type="button" onClick={() => { setShowTempModal(false); setError(null); }} style={{ ...addButtonStyle, background: "#e6e6df", color: "var(--color-vast)" }}>Cancel</button>
-              <button type="submit" style={addButtonStyle}>Allow Temporarily</button>
-            </div>
-          </form>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "10px" }}>
+                <input
+                  type="number"
+                  min={1}
+                  max={tempDurationUnit === "hours" ? 24 : 60}
+                  step={1}
+                  value={tempDurationValue}
+                  onChange={(e) => setTempDurationValue(Number(e.target.value))}
+                  aria-label="Temporary allow duration"
+                  style={{ width: "68px", padding: "7px 10px", borderRadius: "8px", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", fontSize: "14px", fontWeight: 600, color: "var(--color-vast)", textAlign: "center", fontFamily: "var(--font-sans)" }}
+                />
+                <select
+                  value={tempDurationUnit}
+                  onChange={(e) => setTempDurationUnit(e.target.value as TemporaryAllowUnit)}
+                  aria-label="Temporary allow duration unit"
+                  style={{ flex: 1, padding: "7px 10px", borderRadius: "8px", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", fontSize: "13px", color: "var(--color-vast)", fontFamily: "var(--font-sans)" }}
+                >
+                  <option value="seconds">seconds (1–60)</option>
+                  <option value="minutes">minutes (1–60)</option>
+                  <option value="hours">hours (1–24)</option>
+                </select>
+              </div>
+              <textarea
+                value={tempReason}
+                onChange={(e) => { setTempReason(e.target.value); setTempModalError(null); }}
+                placeholder="Written reason required..."
+                aria-label="Reason for temporary allow"
+                rows={3}
+                style={{ width: "100%", padding: "8px 10px", borderRadius: "8px", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", fontSize: "12px", color: "var(--color-vast)", fontFamily: "var(--font-sans)", resize: "none", boxSizing: "border-box" }}
+              />
+              {tempModalError && <div role="alert" style={{ marginTop: "8px", fontSize: "12px", color: "var(--color-pulse)" }}>{tempModalError}</div>}
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "14px" }}>
+                <button type="button" onClick={closeTempModal} style={{ ...addButtonStyle, background: "#e6e6df", color: "var(--color-vast)" }}>Cancel</button>
+                <button type="submit" disabled={submittingTemp} style={{ ...addButtonStyle, opacity: submittingTemp ? 0.65 : 1 }}>Allow Temporarily</button>
+              </div>
+            </form>
+          )}
         </div>
       )}
 
@@ -241,6 +346,11 @@ export default function Whitelist() {
                     <span style={{ fontSize: "13px", fontWeight: 500, color: "var(--color-vast)", overflowWrap: "anywhere" }}>{entry.domain}</span>
                     <span style={{ padding: "2px 5px", borderRadius: "4px", background: "#d9f0e7", color: "#216650", fontSize: "9px", fontWeight: 700, letterSpacing: "0.3px" }}>TEMPORARY</span>
                   </div>
+                  {entry.reason && (
+                    <div style={{ marginTop: "2px", fontSize: "11px", color: "var(--color-neutral-500)", overflowWrap: "anywhere" }}>
+                      {entry.reason}
+                    </div>
+                  )}
                   <div aria-live="polite" style={{ marginTop: "3px", fontSize: "11px", color: "#397760" }}>{remainingTime(entry.expires_at, now)}</div>
                 </div>
                 <button aria-label={`Remove temporary allow for ${entry.domain}`} onClick={async () => { await ipc.removeTemporaryAllow(entry.id); await fetchDomains(); }} style={removeButtonStyle}>
