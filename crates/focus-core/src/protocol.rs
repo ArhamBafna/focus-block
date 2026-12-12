@@ -318,12 +318,12 @@ pub enum IpcResponse {
     Err { message: String },
 }
 
-// ResponseData is untagged, so every variant must serialize to a distinct
-// shape. A previous ActiveSession(Option<ActiveSessionView>) variant was
-// removed: its None arm serialized to `null`, byte-identical to Unit(()),
-// which would have silently mis-decoded had it ever been used.
+// ResponseData is adjacently tagged (`kind` + `value`) so every variant—
+// including empty list replies such as `Domains([])`, `Presets([])`, and
+// `Sessions([])`—serializes to a distinct wire shape and cannot decode as
+// another variant.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum ResponseData {
     Unit(()),
     Health(ServiceHealth),
@@ -421,8 +421,7 @@ pub struct AppBlockEntry {
     pub target: AppBlockTarget,
 }
 
-/// Wrapper keeps an empty target list distinct from `Domains([])` while
-/// `ResponseData` remains backward-compatible and untagged.
+/// List of application blocking targets returned by `ListAppBlockTargets`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppBlockTargetList {
     pub targets: Vec<AppBlockEntry>,
@@ -522,8 +521,8 @@ pub struct ServiceStatus {
 mod tests {
     use super::*;
 
-    /// Untagged enum: each variant must survive a serialize/deserialize
-    /// round-trip as itself, or responses silently decode as the wrong type.
+    /// Every `ResponseData` variant (including empty lists) must survive a
+    /// serialize/deserialize round-trip as itself.
     #[test]
     fn every_response_variant_round_trips_to_itself() {
         let health = ServiceHealth {
@@ -623,10 +622,12 @@ mod tests {
             ResponseData::Schedules(ScheduleList {
                 schedules: vec![sched],
             }),
+            ResponseData::Schedules(ScheduleList { schedules: vec![] }),
             ResponseData::Unit(()),
             ResponseData::Health(health),
             ResponseData::Status(status),
             ResponseData::Domains(vec![domain]),
+            ResponseData::Domains(vec![]),
             ResponseData::AppTargets(AppBlockTargetList {
                 targets: vec![AppBlockEntry {
                     id: 7,
@@ -635,9 +636,12 @@ mod tests {
                     },
                 }],
             }),
+            ResponseData::AppTargets(AppBlockTargetList { targets: vec![] }),
             ResponseData::Policy(policy),
             ResponseData::Presets(vec![preset]),
+            ResponseData::Presets(vec![]),
             ResponseData::Sessions(vec![session]),
+            ResponseData::Sessions(vec![]),
             ResponseData::Settings(AppSettings::default()),
             ResponseData::SessionStarted(started_with_pass),
             ResponseData::SessionStarted(started_without_pass),
@@ -749,12 +753,59 @@ mod tests {
     }
 
     #[test]
-    fn unit_serializes_to_null_distinctly_from_other_variants() {
+    fn unit_serializes_with_unit_kind_and_null_value() {
         let json = serde_json::to_value(ResponseData::Unit(())).unwrap();
-        assert_eq!(json, serde_json::Value::Null);
-        // No other variant may produce null.
+        assert_eq!(json, serde_json::json!({ "kind": "unit", "value": null }));
+        let decoded: ResponseData = serde_json::from_value(json).unwrap();
+        assert_eq!(decoded, ResponseData::Unit(()));
+
         let id = serde_json::to_value(ResponseData::Id(1)).unwrap();
-        assert_ne!(id, serde_json::Value::Null);
+        assert_eq!(id, serde_json::json!({ "kind": "id", "value": 1 }));
+    }
+
+    #[test]
+    fn empty_list_variants_do_not_collide_or_decode_as_domains() {
+        let empty_domains = serde_json::to_value(ResponseData::Domains(vec![])).unwrap();
+        let empty_presets = serde_json::to_value(ResponseData::Presets(vec![])).unwrap();
+        let empty_sessions = serde_json::to_value(ResponseData::Sessions(vec![])).unwrap();
+        let empty_app_targets =
+            serde_json::to_value(ResponseData::AppTargets(AppBlockTargetList { targets: vec![] }))
+                .unwrap();
+        let empty_schedules =
+            serde_json::to_value(ResponseData::Schedules(ScheduleList { schedules: vec![] }))
+                .unwrap();
+        let empty_temp_allows = serde_json::to_value(ResponseData::TemporaryAllows(
+            TemporaryAllowList {
+                temporary_allows: vec![],
+            },
+        ))
+        .unwrap();
+
+        assert_eq!(empty_domains, serde_json::json!({ "kind": "domains", "value": [] }));
+        assert_eq!(empty_presets, serde_json::json!({ "kind": "presets", "value": [] }));
+        assert_eq!(empty_sessions, serde_json::json!({ "kind": "sessions", "value": [] }));
+        assert_eq!(
+            empty_app_targets,
+            serde_json::json!({ "kind": "app_targets", "value": { "targets": [] } })
+        );
+        assert_eq!(
+            empty_schedules,
+            serde_json::json!({ "kind": "schedules", "value": { "schedules": [] } })
+        );
+        assert_eq!(
+            empty_temp_allows,
+            serde_json::json!({ "kind": "temporary_allows", "value": { "temporary_allows": [] } })
+        );
+
+        let decoded_presets: ResponseData =
+            serde_json::from_value(empty_presets).expect("deserialize empty presets");
+        assert!(matches!(decoded_presets, ResponseData::Presets(ref p) if p.is_empty()));
+        assert!(!matches!(decoded_presets, ResponseData::Domains(_)));
+
+        let decoded_sessions: ResponseData =
+            serde_json::from_value(empty_sessions).expect("deserialize empty sessions");
+        assert!(matches!(decoded_sessions, ResponseData::Sessions(ref s) if s.is_empty()));
+        assert!(!matches!(decoded_sessions, ResponseData::Domains(_)));
     }
 
     #[test]
@@ -770,11 +821,33 @@ mod tests {
             ok_val,
             serde_json::json!({
                 "status": "Ok",
-                "data": [{ "id": 1, "domain": "youtube.com" }]
+                "data": {
+                    "kind": "domains",
+                    "value": [{ "id": 1, "domain": "youtube.com" }]
+                }
             })
         );
         let ok_roundtrip: IpcResponse = serde_json::from_value(ok_val).expect("deserialize ok");
         assert_eq!(ok_roundtrip, ok);
+
+        let empty_presets_ok = IpcResponse::Ok {
+            data: ResponseData::Presets(vec![]),
+        };
+        let empty_presets_val =
+            serde_json::to_value(&empty_presets_ok).expect("serialize empty presets ok");
+        assert_eq!(
+            empty_presets_val,
+            serde_json::json!({
+                "status": "Ok",
+                "data": {
+                    "kind": "presets",
+                    "value": []
+                }
+            })
+        );
+        let empty_presets_roundtrip: IpcResponse =
+            serde_json::from_value(empty_presets_val).expect("deserialize empty presets ok");
+        assert_eq!(empty_presets_roundtrip, empty_presets_ok);
 
         let err = IpcResponse::Err {
             message: "something went wrong".into(),

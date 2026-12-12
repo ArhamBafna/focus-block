@@ -49,7 +49,7 @@ function domains(key: string): string[] {
 }
 
 /** Answer the next service-request the worker posted, keeping policy pushes intact. */
-function replyOk(data: unknown = null) {
+function replyOk(data: unknown = { kind: "unit", value: null }) {
   port().emitMessage({ status: "Ok", data });
 }
 
@@ -103,7 +103,7 @@ describe("two-way site list sync", () => {
     });
 
     // Only the first request is answered; the second is sent next.
-    replyOk();
+    replyOk({ kind: "id", value: 1 });
     await vi.waitFor(() => expect(serviceRequests()).toHaveLength(2));
     expect(serviceRequests()[1]).toEqual({
       cmd: "AddWhitelist",
@@ -115,7 +115,7 @@ describe("two-way site list sync", () => {
       "docs.example",
     ]);
 
-    replyOk();
+    replyOk({ kind: "id", value: 2 });
     await vi.waitFor(() => expect(serviceRequests()).toHaveLength(3));
     expect(serviceRequests()[2]).toEqual({
       cmd: "RemoveBlocklistDomain",
@@ -183,7 +183,7 @@ describe("two-way site list sync", () => {
 
     sw.connectNativePolicyPort();
     await vi.waitFor(() => expect(serviceRequests()).toHaveLength(1));
-    replyOk();
+    replyOk({ kind: "id", value: 1 });
 
     await vi.waitFor(() => expect(queue()).toHaveLength(0));
   });
@@ -224,7 +224,7 @@ describe("two-way site list sync", () => {
     });
 
     // Reply to first request
-    replyOk();
+    replyOk({ kind: "id", value: 1 });
 
     // The drain loop must automatically pick up and dispatch the second request
     await vi.waitFor(() => expect(serviceRequests()).toHaveLength(2));
@@ -234,7 +234,7 @@ describe("two-way site list sync", () => {
     });
 
     // Reply to second request
-    replyOk();
+    replyOk({ kind: "id", value: 2 });
 
     await Promise.all([firstPromise, secondPromise]);
     expect(queue()).toHaveLength(0);
@@ -316,5 +316,23 @@ describe("two-way site list sync", () => {
     });
     expect(domains("blocklist")).toEqual(["youtube.com"]);
     expect(queue()).toHaveLength(0);
+  });
+
+  it("ignores legacy untagged Ok native replies instead of acknowledging the queued mutation", async () => {
+    vi.useFakeTimers();
+    const pendingPromise = mock.emitRuntimeMessage({
+      type: "list:add-blocklist",
+      domain: "untagged.example",
+    });
+
+    await vi.waitFor(() => expect(serviceRequests()).toHaveLength(1));
+
+    // Untagged Ok reply must not settle the in-flight request; it times out as retryable.
+    port().emitMessage({ status: "Ok", data: 1 });
+    await vi.advanceTimersByTimeAsync(5500);
+    await pendingPromise;
+
+    expect(queue()).toHaveLength(1);
+    expect(queue()[0].domain).toBe("untagged.example");
   });
 });

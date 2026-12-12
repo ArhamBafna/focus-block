@@ -1839,8 +1839,14 @@ interface BackgroundResponse {
 // it applies an edit locally for a responsive UI, records it in the durable
 // queue, and hands it to the native host as soon as that channel is alive.
 
+interface TaggedResponseData {
+  kind: string;
+  value: unknown;
+}
+
 interface NativeServiceResponse {
   ok: boolean;
+  data?: TaggedResponseData;
   message?: string;
 }
 
@@ -1853,14 +1859,29 @@ interface PendingNativeRequest {
 /** Only one mutation is in flight: the host replies in order but has no id. */
 let pendingNativeRequest: PendingNativeRequest | null = null;
 
+function isTaggedResponseData(value: unknown): value is TaggedResponseData {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  return typeof record.kind === "string" && "value" in record;
+}
+
 function serviceResponseFromNativeMessage(message: unknown): NativeServiceResponse | null {
   if (!message || typeof message !== "object") return null;
   const record = message as Record<string, unknown>;
-  if (record.status !== "Ok" && record.status !== "Err") return null;
-  return {
-    ok: record.status === "Ok",
-    message: typeof record.message === "string" ? record.message : undefined,
-  };
+  if (record.status === "Ok") {
+    if (!isTaggedResponseData(record.data)) return null;
+    return {
+      ok: true,
+      data: record.data,
+    };
+  }
+  if (record.status === "Err") {
+    return {
+      ok: false,
+      message: typeof record.message === "string" ? record.message : undefined,
+    };
+  }
+  return null;
 }
 
 function settleNativeRequest(result: NativeServiceResponse | Error): void {

@@ -5,6 +5,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ResponseDataKind } from "./ipc";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 
@@ -25,32 +26,39 @@ beforeEach(async () => {
   getStatusSafe = imported.ipc.getStatusSafe;
 });
 
-/** Every public command except getStatusSafe rejects on failure. */
-const everyCommand: [string, () => Promise<unknown>][] = [
-  ["ping", () => mod.ping()],
-  ["getHealth", () => mod.getHealth()],
-  ["getStatus", () => mod.getStatus()],
-  ["listBlocklist", () => mod.listBlocklist()],
-  ["addBlocklist", () => mod.addBlocklist("news.com")],
-  ["removeBlocklist", () => mod.removeBlocklist(1)],
-  ["listWhitelist", () => mod.listWhitelist()],
-  ["addWhitelist", () => mod.addWhitelist("docs.com")],
-  ["removeWhitelist", () => mod.removeWhitelist(2)],
-  ["listPresets", () => mod.listPresets()],
-  ["createPreset", () => mod.createPreset("Deep Work", "blocklist", 50, ["news.com"], [])],
-  ["deletePreset", () => mod.deletePreset("p1")],
-  ["startSession", () => mod.startSession("blocklist", 25)],
-  ["stopSession", () => mod.stopSession()],
-  ["mintStopChallenge", () => mod.mintStopChallenge()],
-  ["verifyStopChallenge", () => mod.verifyStopChallenge({ type: "countdown" })],
-  ["prepareTemporaryAllow", () => mod.prepareTemporaryAllow()],
-  ["addTemporaryAllow", () => mod.addTemporaryAllow("docs.com", 5, "minutes", "docs", "att-1")],
-  ["listTemporaryAllows", () => mod.listTemporaryAllows()],
-  ["removeTemporaryAllow", () => mod.removeTemporaryAllow("temp-1")],
-  ["listHistory", () => mod.listHistory()],
-  ["clearHistory", () => mod.clearHistory()],
-  ["getSettings", () => mod.getSettings()],
-  ["updateSettings", () => mod.updateSettings({ os_allowlist_enabled: true, stop_challenge_lockdown: true, stop_challenge_focus: false })],
+/** Every public command except getStatusSafe rejects on failure, paired with its ResponseData tag. */
+const everyCommand: [string, ResponseDataKind, () => Promise<unknown>][] = [
+  ["ping", "unit", () => mod.ping()],
+  ["getHealth", "health", () => mod.getHealth()],
+  ["getStatus", "status", () => mod.getStatus()],
+  ["listBlocklist", "domains", () => mod.listBlocklist()],
+  ["addBlocklist", "id", () => mod.addBlocklist("news.com")],
+  ["removeBlocklist", "unit", () => mod.removeBlocklist(1)],
+  ["removeBlocklistDomain", "unit", () => mod.removeBlocklistDomain("news.com")],
+  ["listAppBlockTargets", "app_targets", () => mod.listAppBlockTargets()],
+  ["addAppBlockTarget", "id", () => mod.addAppBlockTarget({ kind: "executable", path: "C:\\app.exe" })],
+  ["removeAppBlockTarget", "unit", () => mod.removeAppBlockTarget(1)],
+  ["listWhitelist", "domains", () => mod.listWhitelist()],
+  ["addWhitelist", "id", () => mod.addWhitelist("docs.com")],
+  ["removeWhitelist", "unit", () => mod.removeWhitelist(2)],
+  ["removeWhitelistDomain", "unit", () => mod.removeWhitelistDomain("docs.com")],
+  ["listPresets", "presets", () => mod.listPresets()],
+  ["createPreset", "unit", () => mod.createPreset("Deep Work", "blocklist", 50, ["news.com"], [])],
+  ["deletePreset", "unit", () => mod.deletePreset("p1")],
+  ["startSession", "session_started", () => mod.startSession("blocklist", 25)],
+  ["stopSession", "unit", () => mod.stopSession()],
+  ["mintStopChallenge", "stop_challenge", () => mod.mintStopChallenge()],
+  ["verifyStopChallenge", "challenge_pass", () => mod.verifyStopChallenge({ type: "countdown" })],
+  ["prepareTemporaryAllow", "temporary_allow_prepared", () => mod.prepareTemporaryAllow()],
+  ["addTemporaryAllow", "temporary_allow", () => mod.addTemporaryAllow("docs.com", 5, "minutes", "docs", "att-1")],
+  ["listTemporaryAllows", "temporary_allows", () => mod.listTemporaryAllows()],
+  ["removeTemporaryAllow", "unit", () => mod.removeTemporaryAllow("temp-1")],
+  ["listHistory", "sessions", () => mod.listHistory()],
+  ["clearHistory", "unit", () => mod.clearHistory()],
+  ["getSettings", "settings", () => mod.getSettings()],
+  ["updateSettings", "unit", () => mod.updateSettings({ os_allowlist_enabled: true, stop_challenge_lockdown: true, stop_challenge_focus: false })],
+  ["clearLastBlockedApp", "unit", () => mod.clearLastBlockedApp()],
+  ["deleteSchedule", "unit", () => mod.deleteSchedule("sched-1")],
 ];
 
 describe("daemon-down transport failure", () => {
@@ -58,7 +66,7 @@ describe("daemon-down transport failure", () => {
     invokeMock.mockRejectedValue(new Error("daemon not running"));
   });
 
-  it.each(everyCommand)("%s surfaces an unavailable-kind rejection", async (_name, run) => {
+  it.each(everyCommand)("%s surfaces an unavailable-kind rejection", async (_name, _kind, run) => {
     await expect(run()).rejects.toMatchObject({
       kind: "unavailable",
       message: "daemon not running",
@@ -79,7 +87,7 @@ describe("service application error", () => {
     invokeMock.mockResolvedValue({ status: "Err", message: "session already active" });
   });
 
-  it.each(everyCommand)("%s surfaces an app-kind rejection", async (_name, run) => {
+  it.each(everyCommand)("%s surfaces an app-kind rejection", async (_name, _kind, run) => {
     await expect(run()).rejects.toMatchObject({
       kind: "app",
       message: "session already active",
@@ -96,19 +104,61 @@ describe("service application error", () => {
 });
 
 describe("success payload", () => {
-  beforeEach(() => {
-    invokeMock.mockResolvedValue({ status: "Ok", data: { payload: true } });
-  });
-
-  it.each(everyCommand)("%s unwraps the Ok data", async (_name, run) => {
+  it.each(everyCommand)("%s unwraps the tagged Ok data", async (_name, kind, run) => {
+    invokeMock.mockResolvedValue({ status: "Ok", data: { kind, value: { payload: true } } });
     await expect(run()).resolves.toEqual({ payload: true });
   });
 
   it("getStatusSafe wraps the data in an ok envelope", async () => {
+    invokeMock.mockResolvedValue({ status: "Ok", data: { kind: "status", value: { payload: true } } });
     await expect(getStatusSafe()).resolves.toEqual({
       ok: true,
       data: { payload: true },
     });
+  });
+
+  it("decodes empty list variants cleanly with their respective tags", async () => {
+    invokeMock
+      .mockResolvedValueOnce({ status: "Ok", data: { kind: "domains", value: [] } })
+      .mockResolvedValueOnce({ status: "Ok", data: { kind: "domains", value: [] } })
+      .mockResolvedValueOnce({ status: "Ok", data: { kind: "presets", value: [] } })
+      .mockResolvedValueOnce({ status: "Ok", data: { kind: "sessions", value: [] } })
+      .mockResolvedValueOnce({ status: "Ok", data: { kind: "app_targets", value: { targets: [] } } })
+      .mockResolvedValueOnce({ status: "Ok", data: { kind: "schedules", value: { schedules: [] } } })
+      .mockResolvedValueOnce({
+        status: "Ok",
+        data: { kind: "temporary_allows", value: { temporary_allows: [] } },
+      });
+
+    await expect(mod.listBlocklist()).resolves.toEqual([]);
+    await expect(mod.listWhitelist()).resolves.toEqual([]);
+    await expect(mod.listPresets()).resolves.toEqual([]);
+    await expect(mod.listHistory()).resolves.toEqual([]);
+    await expect(mod.listAppBlockTargets()).resolves.toEqual({ targets: [] });
+    await expect(mod.listSchedules()).resolves.toEqual([]);
+    await expect(mod.listTemporaryAllows()).resolves.toEqual({ temporary_allows: [] });
+  });
+
+  it("rejects a mismatched ResponseData tag instead of silently decoding the wrong list", async () => {
+    invokeMock.mockResolvedValue({ status: "Ok", data: { kind: "domains", value: [] } });
+    await expect(mod.listPresets()).rejects.toMatchObject({
+      kind: "unavailable",
+      message: "Unexpected response kind: expected presets, got domains",
+    });
+
+    invokeMock.mockResolvedValue({ status: "Ok", data: { kind: "presets", value: [] } });
+    await expect(mod.listHistory()).rejects.toMatchObject({
+      kind: "unavailable",
+      message: "Unexpected response kind: expected sessions, got presets",
+    });
+  });
+
+  it("rejects legacy untagged Ok payloads", async () => {
+    invokeMock.mockResolvedValue({ status: "Ok", data: [] });
+    await expect(mod.listPresets()).rejects.toMatchObject({ kind: "unavailable" });
+
+    invokeMock.mockResolvedValue({ status: "Ok", data: null });
+    await expect(mod.ping()).rejects.toMatchObject({ kind: "unavailable" });
   });
 });
 
@@ -125,7 +175,13 @@ describe("malformed bridge response", () => {
 
 describe("site list mutation timestamps", () => {
   it("sends a positive client_ts on blocklist and whitelist mutations", async () => {
-    invokeMock.mockResolvedValue({ status: "Ok", data: 1 });
+    invokeMock.mockImplementation(async (_command, args) => {
+      const cmd = (args as { request: { cmd: string } }).request.cmd;
+      if (cmd === "AddBlocklist" || cmd === "AddWhitelist") {
+        return { status: "Ok", data: { kind: "id", value: 1 } };
+      }
+      return { status: "Ok", data: { kind: "unit", value: null } };
+    });
 
     await mod.addBlocklist("*game");
     await mod.removeBlocklist(1);
