@@ -1,8 +1,10 @@
 use crate::session_manager::SessionManager;
+use focus_core::{IpcRequest, IpcResponse};
 use focus_ipc::{IpcServer, RequestHandler};
 use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
-use tokio::sync::{watch, Mutex};
+use tokio::sync::{mpsc, oneshot, watch};
 use tracing::{error, info, warn};
 
 const SERVICE_NAME: &str = "FocusBlockService";
@@ -10,6 +12,171 @@ const SERVICE_NAME: &str = "FocusBlockService";
 /// Upper bound for session finalization during shutdown. Bounded so an active
 /// tick or IPC handler cannot deadlock the stop path past the SCM wait hint.
 const SHUTDOWN_BUDGET: Duration = Duration::from_secs(8);
+const ACTOR_CHANNEL_CAPACITY: usize = 128;
+
+type ServiceResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+trait SessionBackend: Send + 'static {
+    fn handle_request(&mut self, req: IpcRequest) -> IpcResponse;
+    fn tick(&mut self) -> ServiceResult<()>;
+    fn shutdown(&mut self) -> ServiceResult<()>;
+}
+
+impl SessionBackend for SessionManager {
+    fn handle_request(&mut self, req: IpcRequest) -> IpcResponse {
+        SessionManager::handle_request(self, req)
+    }
+
+    fn tick(&mut self) -> ServiceResult<()> {
+        SessionManager::tick(self)
+    }
+
+    fn shutdown(&mut self) -> ServiceResult<()> {
+        SessionManager::shutdown(self)
+    }
+}
+
+enum ActorCommand {
+    Request {
+        req: IpcRequest,
+        reply: oneshot::Sender<IpcResponse>,
+    },
+    Tick {
+        reply: oneshot::Sender<Result<(), String>>,
+    },
+    Shutdown {
+        reply: oneshot::Sender<Result<(), String>>,
+    },
+}
+
+#[derive(Clone)]
+struct SessionActorHandle {
+    tx: mpsc::Sender<ActorCommand>,
+}
+
+impl SessionActorHandle {
+    /// Spawns the synchronous session backend onto a dedicated OS thread so
+    /// SQLite I/O and enforcement sleeps never block Tokio worker threads.
+    async fn spawn<B, F>(init: F) -> ServiceResult<(Self, thread::JoinHandle<()>)>
+    where
+        B: SessionBackend,
+        F: FnOnce() -> ServiceResult<B> + Send + 'static,
+    {
+        let (tx, mut rx) = mpsc::channel::<ActorCommand>(ACTOR_CHANNEL_CAPACITY);
+        let (init_tx, init_rx) = oneshot::channel::<Result<(), String>>();
+
+        let join_handle = thread::Builder::new()
+            .name("focus-session-actor".into())
+            .spawn(move || {
+                let mut backend = match init() {
+                    Ok(backend) => {
+                        let _ = init_tx.send(Ok(()));
+                        backend
+                    }
+                    Err(err) => {
+                        let _ = init_tx.send(Err(err.to_string()));
+                        return;
+                    }
+                };
+
+                while let Some(cmd) = rx.blocking_recv() {
+                    match cmd {
+                        ActorCommand::Request { req, reply } => {
+                            let resp = backend.handle_request(req);
+                            let _ = reply.send(resp);
+                        }
+                        ActorCommand::Tick { reply } => {
+                            let res = backend.tick().map_err(|e| e.to_string());
+                            let _ = reply.send(res);
+                        }
+                        ActorCommand::Shutdown { reply } => {
+                            let res = backend.shutdown().map_err(|e| e.to_string());
+                            // Drop backend (closing SQLite) before signaling completion so callers
+                            // returning after shutdown see a fully released store.
+                            drop(backend);
+                            let _ = reply.send(res);
+                            break;
+                        }
+                    }
+                }
+            })?;
+
+        match init_rx.await {
+            Ok(Ok(())) => Ok((Self { tx }, join_handle)),
+            Ok(Err(err)) => {
+                let _ = join_handle.join();
+                Err(err.into())
+            }
+            Err(_) => {
+                let _ = join_handle.join();
+                Err("session actor terminated during initialization".into())
+            }
+        }
+    }
+
+    async fn handle_request(&self, req: IpcRequest) -> IpcResponse {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        if self
+            .tx
+            .send(ActorCommand::Request {
+                req,
+                reply: reply_tx,
+            })
+            .await
+            .is_err()
+        {
+            return IpcResponse::Err {
+                message: "session actor is shutting down".into(),
+            };
+        }
+        match reply_rx.await {
+            Ok(resp) => resp,
+            Err(_) => IpcResponse::Err {
+                message: "session actor closed before replying".into(),
+            },
+        }
+    }
+
+    async fn tick(&self) -> Result<(), String> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(ActorCommand::Tick { reply: reply_tx })
+            .await
+            .map_err(|_| "session actor channel closed".to_string())?;
+        reply_rx
+            .await
+            .map_err(|_| "session actor closed before tick completed".to_string())?
+    }
+
+    async fn shutdown_with_budget(&self, budget: Duration) -> bool {
+        let fut = async {
+            let (reply_tx, reply_rx) = oneshot::channel();
+            if self
+                .tx
+                .send(ActorCommand::Shutdown { reply: reply_tx })
+                .await
+                .is_err()
+            {
+                return Ok(());
+            }
+            match reply_rx.await {
+                Ok(res) => res,
+                Err(_) => Err("session actor closed during shutdown".to_string()),
+            }
+        };
+        match tokio::time::timeout(budget, fut).await {
+            Ok(Ok(())) => true,
+            Ok(Err(e)) => {
+                error!("shutdown error: {e}");
+                true
+            }
+            Err(_) => {
+                error!("shutdown exceeded budget; continuing stop");
+                false
+            }
+        }
+    }
+}
 
 pub fn run_console() {
     info!("FocusBlock service starting in console mode");
@@ -203,17 +370,13 @@ fn configure_service_recovery() -> Result<(), String> {
     }
 }
 
-async fn run_async(
-    stop_rx: Option<watch::Receiver<bool>>,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let manager = Arc::new(Mutex::new(SessionManager::new()?));
-    let mgr_ipc = Arc::clone(&manager);
+async fn run_async(stop_rx: Option<watch::Receiver<bool>>) -> ServiceResult<()> {
+    let (actor, join_handle) = SessionActorHandle::spawn(SessionManager::new).await?;
+
+    let ipc_actor = actor.clone();
     let handler: RequestHandler = Arc::new(move |req| {
-        let mgr_ipc = Arc::clone(&mgr_ipc);
-        Box::pin(async move {
-            let mut guard = mgr_ipc.lock().await;
-            guard.handle_request(req)
-        })
+        let ipc_actor = ipc_actor.clone();
+        Box::pin(async move { ipc_actor.handle_request(req).await })
     });
 
     let ipc = IpcServer::new(handler);
@@ -223,13 +386,16 @@ async fn run_async(
         }
     });
 
-    let timer_mgr = Arc::clone(&manager);
+    let timer_actor = actor.clone();
     let timer_task = tokio::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_millis(1000));
+        let mut interval = tokio::time::interval(Duration::from_millis(1000));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             interval.tick().await;
-            let mut guard = timer_mgr.lock().await;
-            if let Err(error) = guard.tick().await {
+            if let Err(error) = timer_actor.tick().await {
+                if timer_actor.tx.is_closed() {
+                    break;
+                }
                 error!("session tick error: {error}");
             }
         }
@@ -237,16 +403,17 @@ async fn run_async(
 
     wait_for_stop(stop_rx).await;
     info!("service shutdown signal received; preserving active policy for restart");
-    {
-        let mut guard = manager.lock().await;
-        match tokio::time::timeout(SHUTDOWN_BUDGET, guard.shutdown()).await {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => error!("shutdown error: {e}"),
-            Err(_) => error!("shutdown exceeded budget; continuing stop"),
-        }
-    }
-    ipc_task.abort();
+
     timer_task.abort();
+    let finished_in_budget = actor.shutdown_with_budget(SHUTDOWN_BUDGET).await;
+    ipc_task.abort();
+
+    if finished_in_budget {
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = join_handle.join();
+        })
+        .await;
+    }
     Ok(())
 }
 
@@ -260,5 +427,209 @@ async fn wait_for_stop(mut stop_rx: Option<watch::Receiver<bool>>) {
         None => {
             let _ = tokio::signal::ctrl_c().await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SessionActorHandle, SessionBackend};
+    use focus_core::{IpcRequest, IpcResponse, ResponseData};
+    use std::sync::{Arc, Mutex};
+    use std::thread::{self, ThreadId};
+    use std::time::{Duration, Instant};
+
+    #[derive(Default)]
+    struct RecordedThreads {
+        init: Option<ThreadId>,
+        request: Option<ThreadId>,
+        tick: Option<ThreadId>,
+        shutdown: Option<ThreadId>,
+        thread_name: Option<String>,
+        shutdown_called: bool,
+    }
+
+    struct RecordingBackend {
+        log: Arc<Mutex<RecordedThreads>>,
+        tick_delay: Duration,
+        on_tick_start: Option<tokio::sync::oneshot::Sender<()>>,
+    }
+
+    impl SessionBackend for RecordingBackend {
+        fn handle_request(&mut self, req: IpcRequest) -> IpcResponse {
+            self.log.lock().unwrap().request = Some(thread::current().id());
+            match req {
+                IpcRequest::Ping => IpcResponse::Ok {
+                    data: ResponseData::Unit(()),
+                },
+                other => IpcResponse::Err {
+                    message: format!("unexpected request: {other:?}"),
+                },
+            }
+        }
+
+        fn tick(&mut self) -> super::ServiceResult<()> {
+            self.log.lock().unwrap().tick = Some(thread::current().id());
+            if let Some(tx) = self.on_tick_start.take() {
+                let _ = tx.send(());
+            }
+            if !self.tick_delay.is_zero() {
+                thread::sleep(self.tick_delay);
+            }
+            Ok(())
+        }
+
+        fn shutdown(&mut self) -> super::ServiceResult<()> {
+            let mut log = self.log.lock().unwrap();
+            log.shutdown = Some(thread::current().id());
+            log.shutdown_called = true;
+            Ok(())
+        }
+    }
+
+    fn current_thread_rt() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("current_thread runtime")
+    }
+
+    #[test]
+    fn actor_runs_init_requests_ticks_and_shutdown_off_tokio_runtime() {
+        let rt = current_thread_rt();
+        rt.block_on(async {
+            let runtime_tid = thread::current().id();
+            let log = Arc::new(Mutex::new(RecordedThreads::default()));
+            let log_init = Arc::clone(&log);
+
+            let (actor, join_handle) = SessionActorHandle::spawn(move || {
+                let mut guard = log_init.lock().unwrap();
+                guard.init = Some(thread::current().id());
+                guard.thread_name = thread::current().name().map(str::to_string);
+                Ok(RecordingBackend {
+                    log: Arc::clone(&log_init),
+                    tick_delay: Duration::ZERO,
+                    on_tick_start: None,
+                })
+            })
+            .await
+            .expect("spawn actor");
+
+            let resp = actor.handle_request(IpcRequest::Ping).await;
+            assert!(matches!(
+                resp,
+                IpcResponse::Ok {
+                    data: ResponseData::Unit(())
+                }
+            ));
+
+            actor.tick().await.expect("tick");
+            assert!(actor.shutdown_with_budget(Duration::from_secs(2)).await);
+            join_handle.join().expect("actor thread join");
+
+            let recorded = log.lock().unwrap();
+            assert_eq!(recorded.thread_name.as_deref(), Some("focus-session-actor"));
+            let init_tid = recorded.init.expect("init tid");
+            assert_ne!(init_tid, runtime_tid);
+            assert_eq!(recorded.request, Some(init_tid));
+            assert_eq!(recorded.tick, Some(init_tid));
+            assert_eq!(recorded.shutdown, Some(init_tid));
+            assert!(recorded.shutdown_called);
+        });
+    }
+
+    #[test]
+    fn shutdown_respects_budget_when_actor_is_blocked() {
+        let rt = current_thread_rt();
+        rt.block_on(async {
+            let log = Arc::new(Mutex::new(RecordedThreads::default()));
+            let log_init = Arc::clone(&log);
+            let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+
+            let (actor, _join_handle) = SessionActorHandle::spawn(move || {
+                Ok(RecordingBackend {
+                    log: log_init,
+                    tick_delay: Duration::from_secs(3),
+                    on_tick_start: Some(started_tx),
+                })
+            })
+            .await
+            .expect("spawn actor");
+
+            let tick_actor = actor.clone();
+            let _tick_task = tokio::spawn(async move { tick_actor.tick().await });
+            tokio::time::timeout(Duration::from_secs(2), started_rx)
+                .await
+                .expect("tick did not start in time")
+                .expect("tick signal dropped");
+
+            let started = Instant::now();
+            let finished = actor
+                .shutdown_with_budget(Duration::from_millis(120))
+                .await;
+            let elapsed = started.elapsed();
+
+            assert!(!finished, "blocked actor must hit shutdown budget");
+            assert!(
+                elapsed < Duration::from_millis(800),
+                "shutdown waited too long: {elapsed:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn shutdown_waits_for_short_in_flight_tick_within_budget() {
+        let rt = current_thread_rt();
+        rt.block_on(async {
+            let log = Arc::new(Mutex::new(RecordedThreads::default()));
+            let log_init = Arc::clone(&log);
+            let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+
+            let (actor, join_handle) = SessionActorHandle::spawn(move || {
+                Ok(RecordingBackend {
+                    log: log_init,
+                    tick_delay: Duration::from_millis(60),
+                    on_tick_start: Some(started_tx),
+                })
+            })
+            .await
+            .expect("spawn actor");
+
+            let tick_actor = actor.clone();
+            let tick_task = tokio::spawn(async move { tick_actor.tick().await });
+            tokio::time::timeout(Duration::from_secs(2), started_rx)
+                .await
+                .expect("tick did not start in time")
+                .expect("tick signal dropped");
+
+            let finished = actor.shutdown_with_budget(Duration::from_secs(2)).await;
+            assert!(finished, "short in-flight tick should finish inside budget");
+            assert!(tick_task.await.expect("tick task").is_ok());
+            join_handle.join().expect("actor thread join");
+            assert!(log.lock().unwrap().shutdown_called);
+        });
+    }
+
+    #[test]
+    fn requests_after_shutdown_return_error_instead_of_hanging() {
+        let rt = current_thread_rt();
+        rt.block_on(async {
+            let log = Arc::new(Mutex::new(RecordedThreads::default()));
+            let (actor, join_handle) = SessionActorHandle::spawn(move || {
+                Ok(RecordingBackend {
+                    log,
+                    tick_delay: Duration::ZERO,
+                    on_tick_start: None,
+                })
+            })
+            .await
+            .expect("spawn actor");
+
+            assert!(actor.shutdown_with_budget(Duration::from_secs(2)).await);
+            join_handle.join().expect("actor thread join");
+
+            let resp = actor.handle_request(IpcRequest::Ping).await;
+            assert!(matches!(resp, IpcResponse::Err { .. }));
+            assert!(actor.tick().await.is_err());
+        });
     }
 }

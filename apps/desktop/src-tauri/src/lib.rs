@@ -3,11 +3,24 @@ use focus_ipc::IpcClient;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct StoreApp {
     display_name: String,
     package_family_name: String,
+}
+
+impl StoreApp {
+    fn into_discovered_app(self) -> DiscoveredApp {
+        DiscoveredApp {
+            display_name: self.display_name,
+            target: AppBlockTarget::Package {
+                package_family_name: self.package_family_name,
+            },
+            icon_data_uri: None,
+            category: "Windows Store".to_string(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -127,6 +140,125 @@ fn save_icon_miss(cache_dir: &Path, key: &str) {
     let _ = std::fs::write(icon_miss_marker(cache_dir, key), b"");
 }
 
+const ICON_EXTRACT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(target_os = "windows")]
+const APP_DISCOVERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+#[derive(Debug)]
+enum BoundedCommandError {
+    Spawn(std::io::Error),
+    Wait(std::io::Error),
+    TimedOut(std::time::Duration),
+}
+
+impl std::fmt::Display for BoundedCommandError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Spawn(err) => write!(f, "failed to start process: {err}"),
+            Self::Wait(err) => write!(f, "failed while waiting for process: {err}"),
+            Self::TimedOut(timeout) => {
+                if timeout.subsec_millis() == 0 {
+                    write!(f, "command timed out after {}s", timeout.as_secs())
+                } else {
+                    write!(f, "command timed out after {}ms", timeout.as_millis())
+                }
+            }
+        }
+    }
+}
+
+fn spawn_pipe_reader<R: std::io::Read + Send + 'static>(
+    pipe: Option<R>,
+) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut reader) = pipe {
+            let _ = reader.read_to_end(&mut buf);
+        }
+        buf
+    })
+}
+
+/// Waits for `child` up to `timeout` while draining stdout/stderr so full pipes
+/// cannot deadlock. Kills and reaps the child if the deadline expires.
+fn wait_child_with_timeout(
+    child: &mut std::process::Child,
+    timeout: std::time::Duration,
+) -> Result<std::process::Output, BoundedCommandError> {
+    let stdout_handle = spawn_pipe_reader(child.stdout.take());
+    let stderr_handle = spawn_pipe_reader(child.stderr.take());
+    let deadline = std::time::Instant::now() + timeout;
+
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let stdout = stdout_handle.join().unwrap_or_default();
+                let stderr = stderr_handle.join().unwrap_or_default();
+                return Ok(std::process::Output {
+                    status,
+                    stdout,
+                    stderr,
+                });
+            }
+            Ok(None) => {
+                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                if remaining.is_zero() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(BoundedCommandError::TimedOut(timeout));
+                }
+                std::thread::sleep(remaining.min(std::time::Duration::from_millis(20)));
+            }
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(BoundedCommandError::Wait(err));
+            }
+        }
+    }
+}
+
+fn run_command_with_timeout(
+    mut cmd: std::process::Command,
+    timeout: std::time::Duration,
+) -> Result<std::process::Output, BoundedCommandError> {
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().map_err(BoundedCommandError::Spawn)?;
+    wait_child_with_timeout(&mut child, timeout)
+}
+
+#[cfg(target_os = "windows")]
+fn powershell_command(script: &str) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+    cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    cmd
+}
+
+#[cfg(target_os = "windows")]
+fn run_powershell_stdout(
+    script: &str,
+    timeout: std::time::Duration,
+    error_prefix: &str,
+) -> Result<String, String> {
+    let output = run_command_with_timeout(powershell_command(script), timeout)
+        .map_err(|error| format!("{error_prefix}: {error}"))?;
+
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if message.is_empty() {
+            format!("{error_prefix}.")
+        } else {
+            format!("{error_prefix}: {message}")
+        });
+    }
+
+    String::from_utf8(output.stdout).map_err(|error| format!("{error_prefix}: {error}"))
+}
+
 #[cfg(target_os = "windows")]
 fn extract_app_icon_native(target: &AppBlockTarget) -> Option<String> {
     let cache_dir = icon_cache_dir();
@@ -201,22 +333,7 @@ if ($pkg -and $pkg.InstallLocation) {{
         }
     };
 
-    let mut cmd = std::process::Command::new("powershell.exe");
-    cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    }
-
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(cmd.output().ok());
-    });
-    let output = rx
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .ok()
-        .flatten()?;
+    let output = run_command_with_timeout(powershell_command(&script), ICON_EXTRACT_TIMEOUT).ok()?;
 
     if output.status.success() {
         let b64 = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -262,29 +379,37 @@ async fn get_app_icon(target: AppBlockTarget) -> Result<Option<String>, String> 
     }
 }
 
-/// Lists installed applications (Win32 + Store packages) for the focus blocklist picker.
-#[tauri::command]
-fn list_installed_apps() -> Result<Vec<DiscoveredApp>, String> {
-    #[cfg(target_os = "windows")]
-    {
-        let script = r#"
+#[cfg(target_os = "windows")]
+fn query_store_apps_internal() -> Result<Vec<StoreApp>, String> {
+    let script = r#"
 $ErrorActionPreference = 'Stop'
 $packageFamilies = @(Get-AppxPackage | ForEach-Object { $_.PackageFamilyName })
-$storeApps = @(Get-StartApps | ForEach-Object {
+$apps = @(Get-StartApps | ForEach-Object {
     if ($_.AppID -match '^(?<family>[^!]+)!.+$' -and $packageFamilies -contains $matches['family']) {
         [PSCustomObject]@{
             displayName = $_.Name
-            target = [PSCustomObject]@{
-                kind = "package"
-                package_family_name = $matches['family']
-            }
-            category = "Windows Store"
-            iconDataUri = $null
+            packageFamilyName = $matches['family']
         }
     }
-} | Group-Object { $_.target.package_family_name } | ForEach-Object {
+} | Group-Object packageFamilyName | ForEach-Object {
     $_.Group | Sort-Object displayName | Select-Object -First 1
-})
+} | Sort-Object displayName)
+@($apps) | ConvertTo-Json -Compress
+"#;
+
+    let json = run_powershell_stdout(
+        script,
+        APP_DISCOVERY_TIMEOUT,
+        "Could not list Microsoft Store apps",
+    )?;
+    parse_app_list::<StoreApp>(&json)
+        .map_err(|error| format!("Could not parse Microsoft Store app list: {error}"))
+}
+
+#[cfg(target_os = "windows")]
+fn query_win32_apps_internal() -> Result<Vec<DiscoveredApp>, String> {
+    let script = r#"
+$ErrorActionPreference = 'Stop'
 $shell = New-Object -ComObject WScript.Shell
 $win32Apps = @(Get-ChildItem -Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter *.lnk -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
     try {
@@ -305,44 +430,65 @@ $win32Apps = @(Get-ChildItem -Path "$env:ProgramData\Microsoft\Windows\Start Men
 } | Group-Object { $_.target.path } | ForEach-Object {
     $_.Group | Sort-Object displayName | Select-Object -First 1
 })
-$allApps = $storeApps + $win32Apps | Sort-Object displayName
-@($allApps) | ConvertTo-Json -Compress -Depth 5
+@($win32Apps) | ConvertTo-Json -Compress -Depth 5
 "#;
-        let mut cmd = std::process::Command::new("powershell.exe");
-        cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-        }
-        let output = cmd
-            .output()
-            .map_err(|error| format!("Could not list installed apps: {error}"))?;
 
-        if !output.status.success() {
-            let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(if message.is_empty() {
-                "Could not list installed apps.".into()
-            } else {
-                format!("Could not list installed apps: {message}")
-            });
-        }
+    let json = run_powershell_stdout(
+        script,
+        APP_DISCOVERY_TIMEOUT,
+        "Could not list installed apps",
+    )?;
+    parse_app_list::<DiscoveredApp>(&json)
+        .map_err(|error| format!("Could not parse installed app list: {error}"))
+}
 
-        let json = String::from_utf8(output.stdout)
-            .map_err(|error| format!("Could not read installed app list: {error}"))?;
-        let mut apps = parse_app_list::<DiscoveredApp>(&json)
-            .map_err(|error| format!("Could not parse installed app list: {error}"))?;
-        let cache_dir = icon_cache_dir();
-        for app in &mut apps {
-            if app.icon_data_uri.is_none() {
-                let key = target_cache_key(&app.target);
-                if let Some(cached) = get_cached_icon(&cache_dir, &key) {
-                    app.icon_data_uri = Some(cached);
-                }
+#[cfg(target_os = "windows")]
+fn list_installed_apps_internal() -> Result<Vec<DiscoveredApp>, String> {
+    let (store_res, win32_res) = std::thread::scope(|scope| {
+        let store_handle = scope.spawn(query_store_apps_internal);
+        let win32_handle = scope.spawn(query_win32_apps_internal);
+        let store_res = store_handle
+            .join()
+            .unwrap_or_else(|_| Err("Store app discovery thread panicked".into()));
+        let win32_res = win32_handle
+            .join()
+            .unwrap_or_else(|_| Err("Desktop app discovery thread panicked".into()));
+        (store_res, win32_res)
+    });
+
+    let mut apps: Vec<DiscoveredApp> = store_res?
+        .into_iter()
+        .map(StoreApp::into_discovered_app)
+        .collect();
+    apps.extend(win32_res?);
+    apps.sort_by(|a, b| {
+        a.display_name
+            .to_lowercase()
+            .cmp(&b.display_name.to_lowercase())
+            .then_with(|| a.display_name.cmp(&b.display_name))
+    });
+
+    let cache_dir = icon_cache_dir();
+    for app in &mut apps {
+        if app.icon_data_uri.is_none() {
+            let key = target_cache_key(&app.target);
+            if let Some(cached) = get_cached_icon(&cache_dir, &key) {
+                app.icon_data_uri = Some(cached);
             }
         }
+    }
 
-        Ok(apps)
+    Ok(apps)
+}
+
+/// Lists installed applications (Win32 + Store packages) for the focus blocklist picker.
+#[tauri::command]
+async fn list_installed_apps() -> Result<Vec<DiscoveredApp>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        tauri::async_runtime::spawn_blocking(list_installed_apps_internal)
+            .await
+            .map_err(|error| format!("Could not list installed apps: {error}"))?
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -354,49 +500,12 @@ $allApps = $storeApps + $win32Apps | Sort-Object displayName
 /// Lists Start-menu apps backed by a package family. The selected PFN is passed
 /// unchanged to the service; this command never stores or enforces a target.
 #[tauri::command]
-fn list_store_apps() -> Result<Vec<StoreApp>, String> {
+async fn list_store_apps() -> Result<Vec<StoreApp>, String> {
     #[cfg(target_os = "windows")]
     {
-        let script = r#"
-$ErrorActionPreference = 'Stop'
-$packageFamilies = @(Get-AppxPackage | ForEach-Object { $_.PackageFamilyName })
-$apps = @(Get-StartApps | ForEach-Object {
-    if ($_.AppID -match '^(?<family>[^!]+)!.+$' -and $packageFamilies -contains $matches['family']) {
-        [PSCustomObject]@{
-            displayName = $_.Name
-            packageFamilyName = $matches['family']
-        }
-    }
-} | Group-Object packageFamilyName | ForEach-Object {
-    $_.Group | Sort-Object displayName | Select-Object -First 1
-} | Sort-Object displayName)
-@($apps) | ConvertTo-Json -Compress
-"#;
-
-        let mut cmd = std::process::Command::new("powershell.exe");
-        cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-        }
-        let output = cmd
-            .output()
-            .map_err(|error| format!("Could not list Microsoft Store apps: {error}"))?;
-
-        if !output.status.success() {
-            let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(if message.is_empty() {
-                "Could not list Microsoft Store apps.".into()
-            } else {
-                format!("Could not list Microsoft Store apps: {message}")
-            });
-        }
-
-        let json = String::from_utf8(output.stdout)
-            .map_err(|error| format!("Could not read Microsoft Store app list: {error}"))?;
-        parse_app_list::<StoreApp>(&json)
-            .map_err(|error| format!("Could not parse Microsoft Store app list: {error}"))
+        tauri::async_runtime::spawn_blocking(query_store_apps_internal)
+            .await
+            .map_err(|error| format!("Could not list Microsoft Store apps: {error}"))?
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -1049,5 +1158,93 @@ mod tests {
 
         assert_eq!(extract_manifest_path_from_reg_output(""), None);
         assert_eq!(extract_manifest_path_from_reg_output("ERROR: Key not found"), None);
+    }
+
+    #[test]
+    fn store_app_converts_into_discovered_app_with_package_target() {
+        use focus_core::AppBlockTarget;
+
+        let store_app = StoreApp {
+            display_name: "Calculator".into(),
+            package_family_name: "Microsoft.WindowsCalculator_8wekyb3d8bbwe".into(),
+        };
+        let discovered = store_app.into_discovered_app();
+        assert_eq!(discovered.display_name, "Calculator");
+        assert_eq!(discovered.category, "Windows Store");
+        assert_eq!(discovered.icon_data_uri, None);
+        assert_eq!(
+            discovered.target,
+            AppBlockTarget::Package {
+                package_family_name: "Microsoft.WindowsCalculator_8wekyb3d8bbwe".into(),
+            }
+        );
+    }
+
+    fn sleeping_shell_command() -> std::process::Command {
+        #[cfg(target_os = "windows")]
+        {
+            super::powershell_command("Start-Sleep -Seconds 30")
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let mut cmd = std::process::Command::new("sh");
+            cmd.args(["-c", "sleep 30"]);
+            cmd
+        }
+    }
+
+    #[test]
+    fn bounded_command_runner_times_out_and_terminates_hanging_child() {
+        use super::{run_command_with_timeout, wait_child_with_timeout, BoundedCommandError};
+        use std::process::Stdio;
+        use std::time::{Duration, Instant};
+
+        let mut cmd = sleeping_shell_command();
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = cmd.spawn().expect("hanging test shell should spawn");
+
+        let started = Instant::now();
+        let err = wait_child_with_timeout(&mut child, Duration::from_millis(200))
+            .expect_err("sleeping child must time out");
+        let elapsed = started.elapsed();
+
+        assert!(
+            matches!(err, BoundedCommandError::TimedOut(_)),
+            "expected timeout error, got: {err}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "bounded wait took too long: {elapsed:?}"
+        );
+        assert!(
+            matches!(child.try_wait(), Ok(Some(_))),
+            "timed-out child process must be terminated"
+        );
+
+        let runner_err = run_command_with_timeout(sleeping_shell_command(), Duration::from_millis(200))
+            .expect_err("run_command_with_timeout must fail on hanging child");
+        assert!(matches!(runner_err, BoundedCommandError::TimedOut(_)));
+    }
+
+    #[test]
+    fn bounded_command_runner_returns_output_when_command_finishes_in_time() {
+        use super::run_command_with_timeout;
+        use std::time::Duration;
+
+        #[cfg(target_os = "windows")]
+        let cmd = super::powershell_command("Write-Output 'ok'");
+        #[cfg(not(target_os = "windows"))]
+        let cmd = {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-c", "echo ok"]);
+            c
+        };
+
+        let output = run_command_with_timeout(cmd, Duration::from_secs(5))
+            .expect("fast command should succeed within timeout");
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "ok");
     }
 }

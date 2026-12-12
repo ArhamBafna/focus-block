@@ -499,7 +499,7 @@ impl SessionManager {
         }
     }
 
-    pub async fn tick(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub fn tick(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let now_utc = self.now_utc();
         if let Some(session) = self.active_session.clone() {
             if session.is_expired_at(now_utc) {
@@ -605,7 +605,7 @@ impl SessionManager {
 
     /// A Windows service stop/restart must preserve active policy. Active session
     /// snapshot and enforcement targets are rehydrated on next start.
-    pub async fn shutdown(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub fn shutdown(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Ok(())
     }
 
@@ -2188,7 +2188,7 @@ mod tests {
         assert_eq!(log.lock().unwrap().applied.len(), 1);
 
         std::thread::sleep(std::time::Duration::from_millis(1100));
-        runtime_block_on(manager.tick()).expect("tick");
+        manager.tick().expect("tick");
 
         let events = log.lock().unwrap().events.clone();
         assert_eq!(events, vec!["apply:1".to_string(), "clear".to_string()]);
@@ -3396,7 +3396,7 @@ mod tests {
 
         // Advance past short.com's 2m expiry -> tick prunes it and policy drops it
         *now_cell.lock().unwrap() += Duration::seconds(61);
-        runtime_block_on(manager2.tick()).expect("tick");
+        manager2.tick().expect("tick");
         let policy_after_prune = match manager2.handle_request(IpcRequest::GetActivePolicy) {
             IpcResponse::Ok {
                 data: ResponseData::Policy(p),
@@ -3447,7 +3447,7 @@ mod tests {
             IpcResponse::Ok { .. }
         ));
         *now_cell.lock().unwrap() += Duration::minutes(11);
-        runtime_block_on(manager2.tick()).expect("expiry tick");
+        manager2.tick().expect("expiry tick");
         assert!(manager2.active_session.is_none());
 
         let policy_after_expiry = match manager2.handle_request(IpcRequest::GetActivePolicy) {
@@ -3978,7 +3978,7 @@ mod tests {
         mint_stop_challenge_of_type(&mut manager, StopChallengeType::Typing);
         assert!(manager.pending_stop_challenge.is_some());
         *now_cell.lock().unwrap() += Duration::minutes(6);
-        runtime_block_on(manager.tick()).expect("expiry tick");
+        manager.tick().expect("expiry tick");
         assert!(manager.active_session.is_none());
         assert!(manager.pending_stop_challenge.is_none());
 
@@ -4020,11 +4020,5 @@ mod tests {
             .expect("evaluate schedules");
         assert!(manager2.pending_stop_challenge.is_none());
         let _ = p3;
-    }
-
-    fn runtime_block_on<F: std::future::Future>(future: F) -> F::Output {
-        tokio::runtime::Runtime::new()
-            .expect("runtime")
-            .block_on(future)
     }
 }
