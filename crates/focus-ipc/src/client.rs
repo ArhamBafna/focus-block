@@ -4,7 +4,6 @@ mod imp {
     use focus_core::{IpcRequest, IpcResponse};
     use std::io;
     use std::time::{Duration, Instant};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::windows::named_pipe::ClientOptions;
 
     /// Upper bound for a full request: connect retries + write + read.
@@ -56,25 +55,8 @@ mod imp {
                     Err(e) => return Err(e),
                 }
             };
-            let payload = serde_json::to_vec(&req)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-            client.write_u32_le(payload.len() as u32).await?;
-            client.write_all(&payload).await?;
-            client.flush().await?;
-
-            let len = client.read_u32_le().await? as usize;
-            if len > crate::codec::MAX_IPC_MESSAGE_BYTES {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "IPC response length {len} exceeds limit of {}",
-                        crate::codec::MAX_IPC_MESSAGE_BYTES
-                    ),
-                ));
-            }
-            let mut buf = vec![0u8; len];
-            client.read_exact(&mut buf).await?;
-            serde_json::from_slice(&buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+            crate::codec::write_message(&mut client, &req).await?;
+            crate::codec::read_message(&mut client).await
         }
     }
 }

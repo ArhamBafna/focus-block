@@ -1,4 +1,8 @@
-use focus_core::{AppBlockTarget, DiscoveredApp, IpcRequest, IpcResponse};
+pub use focus_core::DEV_EXTENSION_ID;
+use focus_core::{
+    configured_release_extension_origin, dev_extension_origin, normalize_origin,
+    parse_manifest_allowed_origins, AppBlockTarget, DiscoveredApp, IpcRequest, IpcResponse,
+};
 use focus_ipc::IpcClient;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -514,65 +518,6 @@ async fn list_store_apps() -> Result<Vec<StoreApp>, String> {
     }
 }
 
-pub const DEV_EXTENSION_ID: &str = "gmlbmoeejgjgmeffemfelecnmbiglfld";
-
-fn normalize_origin(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let without_prefix = trimmed
-        .strip_prefix("chrome-extension://")
-        .unwrap_or(trimmed);
-    let id = without_prefix.trim_matches('/');
-    format!("chrome-extension://{}/", id.to_ascii_lowercase())
-}
-
-fn configured_release_extension_origin() -> Option<String> {
-    if let Ok(id) = std::env::var("FOCUSBLOCK_EXTENSION_ID") {
-        let trimmed = id.trim();
-        if !trimmed.is_empty() {
-            let norm = normalize_origin(trimmed);
-            if norm != "chrome-extension:///" {
-                return Some(norm);
-            }
-        }
-    }
-
-    let mut candidate_dirs = Vec::new();
-    if let Ok(exe_path) = std::env::current_exe() {
-        if let Some(parent) = exe_path.parent() {
-            candidate_dirs.push(parent.to_path_buf());
-        }
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidate_dirs.push(cwd);
-    }
-    if let Ok(program_data) = std::env::var("ProgramData") {
-        candidate_dirs.push(PathBuf::from(program_data));
-    }
-    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-        candidate_dirs.push(PathBuf::from(local_app_data));
-    }
-    if let Ok(app_data) = std::env::var("APPDATA") {
-        candidate_dirs.push(PathBuf::from(app_data));
-    }
-
-    for dir in candidate_dirs {
-        for candidate in [
-            dir.join("FocusBlock").join("focusblock-web-store-extension-id.txt"),
-            dir.join("focusblock-web-store-extension-id.txt"),
-        ] {
-            if let Ok(text) = std::fs::read_to_string(candidate) {
-                let trimmed = text.trim();
-                if trimmed.len() == 32
-                    && trimmed.chars().all(|c| c.is_ascii_lowercase() && c <= 'p')
-                {
-                    return Some(format!("chrome-extension://{trimmed}/"));
-                }
-            }
-        }
-    }
-    None
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ExtensionBridgeStatus {
     pub linked: bool,
@@ -622,7 +567,7 @@ fn validate_manifest_content(text: &str) -> Result<String, String> {
         .and_then(|v| v.as_array())
         .ok_or_else(|| "Manifest missing 'allowed_origins' array".to_string())?;
 
-    let dev_origin = format!("chrome-extension://{DEV_EXTENSION_ID}/");
+    let dev_origin = dev_extension_origin();
     let release_origin = configured_release_extension_origin();
 
     let has_valid_origin = origins.iter().any(|item| {
@@ -837,22 +782,17 @@ fn repair_bridge_internal() -> Result<ExtensionBridgeStatus, String> {
     let _ = std::fs::create_dir_all(&manifest_dir);
     let manifest_path = manifest_dir.join("com.focusblock.bridge.json");
 
-    let mut allowed_origins = vec![format!("chrome-extension://{}/", DEV_EXTENSION_ID)];
+    let mut allowed_origins = vec![dev_extension_origin()];
     if let Some(rel) = configured_release_extension_origin() {
         if !allowed_origins.contains(&rel) {
             allowed_origins.push(rel);
         }
     }
     if let Ok(existing_text) = std::fs::read_to_string(&manifest_path) {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&existing_text) {
-            if let Some(arr) = val.get("allowed_origins").and_then(|v| v.as_array()) {
-                for item in arr {
-                    if let Some(s) = item.as_str() {
-                        let norm = normalize_origin(s);
-                        if norm != "chrome-extension:///" && !allowed_origins.contains(&norm) {
-                            allowed_origins.push(norm);
-                        }
-                    }
+        if let Ok(existing_origins) = parse_manifest_allowed_origins(&existing_text) {
+            for norm in existing_origins {
+                if !allowed_origins.contains(&norm) {
+                    allowed_origins.push(norm);
                 }
             }
         }

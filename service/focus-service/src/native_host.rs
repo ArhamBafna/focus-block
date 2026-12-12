@@ -4,7 +4,10 @@
 #[cfg(windows)]
 mod windows_host {
     use chrono::Utc;
-    use focus_core::{BlockingPolicySnapshot, IpcRequest, IpcResponse, ResponseData};
+    use focus_core::{
+        discover_extension_origins, normalize_origin, BlockingPolicySnapshot, IpcRequest,
+        IpcResponse, ResponseData,
+    };
     use focus_ipc::IpcClient;
     use serde::Deserialize;
     use std::io::{self, Read, Write};
@@ -153,123 +156,16 @@ mod windows_host {
         }
     }
 
-    /// Normalizes an extension ID or origin to a canonical `chrome-extension://<id>/`.
-    pub fn normalize_origin(raw: &str) -> String {
-        let trimmed = raw.trim();
-        let without_prefix = trimmed
-            .strip_prefix("chrome-extension://")
-            .unwrap_or(trimmed);
-        let id = without_prefix.trim_matches('/');
-        format!("chrome-extension://{}/", id.to_ascii_lowercase())
-    }
-
-    /// Dedicated permanent development extension ID derived from the committed public key in manifest.json.
-    pub const DEV_EXTENSION_ID: &str = "gmlbmoeejgjgmeffemfelecnmbiglfld";
-
     /// The origins the installed manifest allows, or the environment override.
     /// Chrome enforces `allowed_origins` before it starts this process, so this
     /// is the second lock on the same door; it must not be skipped merely
     /// because the installer never exported an environment variable.
     fn configured_extension_origins() -> Vec<String> {
-        let mut origins = Vec::new();
-        let dev_origin = normalize_origin(DEV_EXTENSION_ID);
-        origins.push(dev_origin);
-
-        if let Ok(id) = std::env::var("FOCUSBLOCK_EXTENSION_ID") {
-            let normalized = normalize_origin(&id);
-            if normalized != "chrome-extension:///" && !origins.contains(&normalized) {
-                origins.push(normalized);
-            }
+        let discovery = discover_extension_origins();
+        for warning in discovery.warnings {
+            eprintln!("focus-native-host: {warning}");
         }
-
-        let mut candidate_dirs = Vec::new();
-        if let Ok(exe_path) = std::env::current_exe() {
-            if let Some(parent) = exe_path.parent() {
-                candidate_dirs.push(parent.to_path_buf());
-            }
-        }
-        if let Ok(program_data) = std::env::var("ProgramData") {
-            candidate_dirs.push(std::path::PathBuf::from(program_data));
-        }
-        if let Ok(local_app_data) = std::env::var("LocalAppData") {
-            candidate_dirs.push(std::path::PathBuf::from(local_app_data));
-        }
-        if let Ok(app_data) = std::env::var("AppData") {
-            candidate_dirs.push(std::path::PathBuf::from(app_data));
-        }
-
-        for dir in candidate_dirs {
-            let manifest_paths = [
-                dir.join("FocusBlock").join("com.focusblock.bridge.json"),
-                dir.join("com.focusblock.bridge.json"),
-            ];
-            let mut found_manifest = false;
-            for manifest in manifest_paths {
-                let text = match std::fs::read_to_string(&manifest) {
-                    Ok(t) => t,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                    Err(e) => {
-                        eprintln!(
-                            "focus-native-host: failed to read manifest {}: {e}",
-                            manifest.display()
-                        );
-                        continue;
-                    }
-                };
-
-                let value = match serde_json::from_str::<serde_json::Value>(&text) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        eprintln!(
-                            "focus-native-host: failed to parse manifest {}: {e}",
-                            manifest.display()
-                        );
-                        continue;
-                    }
-                };
-
-                if found_manifest {
-                    eprintln!(
-                        "focus-native-host: warning: multiple manifests found in directory, merging origins: {}",
-                        manifest.display()
-                    );
-                }
-                found_manifest = true;
-
-                if let Some(arr) = value.get("allowed_origins").and_then(|v| v.as_array()) {
-                    for item in arr {
-                        if let Some(s) = item.as_str() {
-                            let normalized = normalize_origin(s);
-                            if normalized != "chrome-extension:///" && !origins.contains(&normalized) {
-                                origins.push(normalized);
-                            }
-                        }
-                    }
-                }
-            }
-
-            let release_id_paths = [
-                dir.join("FocusBlock").join("focusblock-web-store-extension-id.txt"),
-                dir.join("focusblock-web-store-extension-id.txt"),
-            ];
-            for release_path in release_id_paths {
-                if let Ok(text) = std::fs::read_to_string(&release_path) {
-                    let trimmed = text.trim();
-                    if trimmed.len() == 32 && trimmed.chars().all(|c| c.is_ascii_lowercase() && c <= 'p') {
-                        let normalized = normalize_origin(trimmed);
-                        if !origins.contains(&normalized) {
-                            origins.push(normalized);
-                        }
-                    } else if !trimmed.is_empty() {
-                        eprintln!(
-                            "focus-native-host: invalid release extension id in {}",
-                            release_path.display()
-                        );
-                    }
-                }
-            }
-        }
-        origins
+        discovery.origins
     }
 
     /// Strictly verifies that the origin passed by Chrome in argv[1] matches
@@ -562,7 +458,8 @@ mod windows_host {
 
         #[test]
         fn configured_origins_always_includes_permanent_dev_extension_id() {
-            use super::{configured_extension_origins, DEV_EXTENSION_ID};
+            use super::configured_extension_origins;
+            use focus_core::DEV_EXTENSION_ID;
 
             let origins = configured_extension_origins();
             let expected_dev = format!("chrome-extension://{}/", DEV_EXTENSION_ID);
