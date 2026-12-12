@@ -14,14 +14,15 @@ mod windows {
     use std::path::{Path, PathBuf};
     use std::ptr;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex, RwLock};
+    use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, Instant};
     use tracing::{info, warn};
 
     use crate::enforcement::Enforcement;
 
-    use windows::core::{w, BSTR};
+    use windows::core::{w, BSTR, HRESULT};
+    use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoUninitialize, CLSCTX_INPROC_SERVER,
         COINIT_MULTITHREADED, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
@@ -320,6 +321,65 @@ mod windows {
         }
     }
 
+    /// Logs a single warning per lock-kind so poison recovery stays visible
+    /// without spamming on every tick.
+    fn warn_poison_once(warned: &AtomicBool, lock_kind: &str) {
+        if !warned.swap(true, Ordering::Relaxed) {
+            warn!("Recovering poisoned {lock_kind} lock after an earlier panic");
+        }
+    }
+
+    fn read_lock<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+        static WARNED: AtomicBool = AtomicBool::new(false);
+        lock.read().unwrap_or_else(|err| {
+            warn_poison_once(&WARNED, "RwLock (read)");
+            err.into_inner()
+        })
+    }
+
+    fn write_lock<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+        static WARNED: AtomicBool = AtomicBool::new(false);
+        lock.write().unwrap_or_else(|err| {
+            warn_poison_once(&WARNED, "RwLock (write)");
+            err.into_inner()
+        })
+    }
+
+    fn lock_mutex<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+        static WARNED: AtomicBool = AtomicBool::new(false);
+        lock.lock().unwrap_or_else(|err| {
+            warn_poison_once(&WARNED, "Mutex");
+            err.into_inner()
+        })
+    }
+
+    /// RAII guard for a COM apartment reference acquired by `CoInitializeEx`.
+    ///
+    /// Created only when `CoInitializeEx` succeeds (`S_OK` or `S_FALSE`), pairing
+    /// that reference with one `CoUninitialize` on normal return, early return, or
+    /// unwind. Not created for `RPC_E_CHANGED_MODE`, where no reference was acquired.
+    struct ComApartment;
+
+    impl ComApartment {
+        fn from_init_hresult(hr: HRESULT) -> Result<Option<Self>, HRESULT> {
+            if hr.is_ok() {
+                Ok(Some(Self))
+            } else if hr == RPC_E_CHANGED_MODE {
+                Ok(None)
+            } else {
+                Err(hr)
+            }
+        }
+    }
+
+    impl Drop for ComApartment {
+        fn drop(&mut self) {
+            unsafe {
+                CoUninitialize();
+            }
+        }
+    }
+
     fn run_process_watcher(
         matchers: Arc<RwLock<ProcessMatchers>>,
         stop_flag: Arc<AtomicBool>,
@@ -327,16 +387,19 @@ mod windows {
         ready_tx: std::sync::mpsc::Sender<Result<(), String>>,
     ) -> Result<(), String> {
         unsafe {
-            let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
-            if hr.is_err() && hr.0 != -2147417850 {
-                // RPC_E_CHANGED_MODE is tolerable if initialized on this thread
-                let err = format!("CoInitializeEx failed: {:?}", hr);
-                let _ = ready_tx.send(Err(err.clone()));
-                return Err(err);
-            }
+            let _com_guard = match ComApartment::from_init_hresult(CoInitializeEx(
+                None,
+                COINIT_MULTITHREADED,
+            )) {
+                Ok(guard) => guard,
+                Err(hr) => {
+                    let err = format!("CoInitializeEx failed: {:?}", hr);
+                    let _ = ready_tx.send(Err(err.clone()));
+                    return Err(err);
+                }
+            };
 
             if stop_flag.load(Ordering::Relaxed) {
-                CoUninitialize();
                 return Ok(());
             }
 
@@ -346,13 +409,11 @@ mod windows {
                     Err(e) => {
                         let err = format!("Failed to create IWbemLocator: {e}");
                         let _ = ready_tx.send(Err(err.clone()));
-                        CoUninitialize();
                         return Err(err);
                     }
                 };
 
             if stop_flag.load(Ordering::Relaxed) {
-                CoUninitialize();
                 return Ok(());
             }
 
@@ -371,13 +432,11 @@ mod windows {
                 Err(e) => {
                     let err = format!("Failed to connect to WMI ROOT\\CIMV2: {e}");
                     let _ = ready_tx.send(Err(err.clone()));
-                    CoUninitialize();
                     return Err(err);
                 }
             };
 
             if stop_flag.load(Ordering::Relaxed) {
-                CoUninitialize();
                 return Ok(());
             }
 
@@ -435,11 +494,11 @@ mod windows {
                             let _ = VariantClear(&mut vt_pid);
 
                             if pid > 4 && pid != current_pid {
-                                let matchers_guard = matchers.read().unwrap();
+                                let matchers_guard = read_lock(&matchers);
                                 if let Some(event) =
                                     inspect_and_terminate_process(pid, &matchers_guard)
                                 {
-                                    let mut blocked_guard = last_blocked.lock().unwrap();
+                                    let mut blocked_guard = lock_mutex(&last_blocked);
                                     if let Some(existing) = blocked_guard.as_mut() {
                                         if existing.app_name == event.app_name {
                                             existing.count += 1;
@@ -457,7 +516,6 @@ mod windows {
                 }
             }
 
-            CoUninitialize();
             Ok(())
         }
     }
@@ -533,7 +591,7 @@ mod windows {
             let new_matchers = ProcessMatchers::from_targets(&candidate_targets);
 
             {
-                let mut matchers_guard = self.matchers.write().unwrap();
+                let mut matchers_guard = write_lock(&self.matchers);
                 *matchers_guard = new_matchers.clone();
             }
             self.targets = candidate_targets;
@@ -590,7 +648,7 @@ mod windows {
             // This ensures no window exists where an app launched during initialization escapes detection.
             let sweep_events = sweep_active_processes(&new_matchers);
             if let Some(first) = sweep_events.into_iter().next() {
-                let mut guard = self.last_blocked.lock().unwrap();
+                let mut guard = lock_mutex(&self.last_blocked);
                 *guard = Some(first);
             }
 
@@ -641,10 +699,10 @@ mod windows {
                     .is_none_or(|last| now.duration_since(last) >= FALLBACK_POLL_INTERVAL)
                 {
                     self.last_fallback_poll = Some(now);
-                    let matchers_guard = self.matchers.read().unwrap();
+                    let matchers_guard = read_lock(&self.matchers);
                     let events = sweep_active_processes(&matchers_guard);
                     if let Some(event) = events.into_iter().next() {
-                        let mut blocked_guard = self.last_blocked.lock().unwrap();
+                        let mut blocked_guard = lock_mutex(&self.last_blocked);
                         if let Some(existing) = blocked_guard.as_mut() {
                             if existing.app_name == event.app_name {
                                 existing.count += 1;
@@ -665,7 +723,7 @@ mod windows {
             self.stop_watcher()?;
             self.targets.clear();
             {
-                let mut matchers_guard = self.matchers.write().unwrap();
+                let mut matchers_guard = write_lock(&self.matchers);
                 *matchers_guard = ProcessMatchers::default();
             }
             self.is_using_fallback = false;
@@ -715,11 +773,11 @@ mod windows {
         }
 
         pub fn last_blocked_app(&self) -> Option<BlockedAppEvent> {
-            self.last_blocked.lock().unwrap().clone()
+            lock_mutex(&self.last_blocked).clone()
         }
 
         pub fn clear_last_blocked_app(&self) {
-            let mut guard = self.last_blocked.lock().unwrap();
+            let mut guard = lock_mutex(&self.last_blocked);
             *guard = None;
         }
 
@@ -938,6 +996,91 @@ mod windows {
                 matchers.matches(None, Some("Microsoft.WindowsCalculator_8wekyb3d8bbwe")),
                 None
             );
+        }
+
+        #[test]
+        fn test_enforcer_recovers_from_poisoned_locks() {
+            let mut enforcer = AppEnforcer::default();
+
+            let matchers = Arc::clone(&enforcer.matchers);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _guard = matchers.write().unwrap();
+                panic!("poison matchers RwLock");
+            }));
+            assert!(enforcer.matchers.is_poisoned());
+
+            let last_blocked = Arc::clone(&enforcer.last_blocked);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _guard = last_blocked.lock().unwrap();
+                panic!("poison last_blocked Mutex");
+            }));
+            assert!(enforcer.last_blocked.is_poisoned());
+
+            assert_eq!(enforcer.apply(&[]), Ok(()));
+            assert_eq!(enforcer.tick(), Ok(()));
+            assert!(enforcer.last_blocked_app().is_none());
+            enforcer.clear_last_blocked_app();
+            assert_eq!(enforcer.clear(), Ok(()));
+            assert!(read_lock(&enforcer.matchers).executable_names.is_empty());
+        }
+
+        #[test]
+        fn test_com_apartment_handles_s_ok_s_false_rpc_e_changed_mode_and_errors() {
+            use windows::Win32::Foundation::{E_INVALIDARG, S_FALSE, S_OK};
+            use windows::Win32::System::Com::COINIT_APARTMENTTHREADED;
+
+            // Verify HRESULT classification rules directly (forget guards from synthetic codes).
+            let ok_guard = ComApartment::from_init_hresult(S_OK).unwrap();
+            assert!(ok_guard.is_some());
+            std::mem::forget(ok_guard);
+
+            let false_guard = ComApartment::from_init_hresult(S_FALSE).unwrap();
+            assert!(false_guard.is_some());
+            std::mem::forget(false_guard);
+
+            assert!(ComApartment::from_init_hresult(RPC_E_CHANGED_MODE)
+                .unwrap()
+                .is_none());
+            assert_eq!(
+                ComApartment::from_init_hresult(E_INVALIDARG).err(),
+                Some(E_INVALIDARG)
+            );
+
+            // Verify real OS COM reference counting on a dedicated thread:
+            // S_OK + S_FALSE must both be uninitialized by Drop so switching to
+            // COINIT_APARTMENTTHREADED afterwards succeeds, and RPC_E_CHANGED_MODE
+            // must not drop an unowned reference.
+            std::thread::spawn(|| unsafe {
+                {
+                    let g1 = ComApartment::from_init_hresult(CoInitializeEx(
+                        None,
+                        COINIT_MULTITHREADED,
+                    ))
+                    .expect("first CoInitializeEx should succeed");
+                    assert!(g1.is_some());
+
+                    let g2 = ComApartment::from_init_hresult(CoInitializeEx(
+                        None,
+                        COINIT_MULTITHREADED,
+                    ))
+                    .expect("second CoInitializeEx (S_FALSE) should succeed");
+                    assert!(g2.is_some());
+                }
+
+                // Both MTA guards dropped -> apartment is uninitialized again, so STA succeeds.
+                let sta_hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                assert_eq!(sta_hr, S_OK);
+                let _sta_guard = ComApartment::from_init_hresult(sta_hr)
+                    .expect("STA guard should be acquired");
+
+                // Calling MTA on an STA thread returns RPC_E_CHANGED_MODE -> Ok(None), no CoUninitialize.
+                let changed_guard =
+                    ComApartment::from_init_hresult(CoInitializeEx(None, COINIT_MULTITHREADED))
+                        .expect("RPC_E_CHANGED_MODE should be tolerated");
+                assert!(changed_guard.is_none());
+            })
+            .join()
+            .expect("COM apartment pairing test thread panicked");
         }
     }
 }
