@@ -8,6 +8,7 @@ import {
 } from "../lib/ipc";
 import { Play, Stop, ShieldCheck, Warning } from "@phosphor-icons/react";
 import { ChallengeGate } from "../components/ChallengeGate";
+import { useSingleFlight } from "../lib/singleFlight";
 
 function formatTime(sec: number) {
   const m = Math.floor(sec / 60).toString().padStart(2, "0");
@@ -47,6 +48,7 @@ export default function Home() {
   const [minutesStr, setMinutesStr] = useState("25");
   const [hoveredSessionMode, setHoveredSessionMode] = useState<"blocklist" | "lockdown" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const { inFlight: isSubmitting, run: runSingleFlight } = useSingleFlight();
   // Display-only clock: re-renders the countdown locally without sending any
   // message to the service worker.
   const [, setTick] = useState(0);
@@ -109,14 +111,16 @@ export default function Home() {
       return;
     }
 
-    setActionError(null);
-    try {
-      await ipc.startSession(sessionInputMode, minutes);
-      setSessionInputMode(null);
-      void fetchStatus();
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : String(error));
-    }
+    await runSingleFlight(async () => {
+      setActionError(null);
+      try {
+        await ipc.startSession(sessionInputMode, minutes);
+        setSessionInputMode(null);
+        await fetchStatus();
+      } catch (error) {
+        setActionError(error instanceof Error ? error.message : String(error));
+      }
+    });
   };
 
   const stopSession = async () => {
@@ -129,24 +133,19 @@ export default function Home() {
 
     const shouldChallenge = shouldTriggerStopChallenge(active.session.mode, effectiveSettings);
 
-    if (shouldChallenge) {
+    await runSingleFlight(async () => {
       setActionError(null);
       try {
-        await ipc.startChallenge();
-        void fetchStatus();
+        if (shouldChallenge) {
+          await ipc.startChallenge();
+        } else {
+          await ipc.stopSession();
+        }
+        await fetchStatus();
       } catch (error) {
         setActionError(error instanceof Error ? error.message : String(error));
       }
-      return;
-    }
-
-    setActionError(null);
-    try {
-      await ipc.stopSession();
-      void fetchStatus();
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : String(error));
-    }
+    });
   };
 
   if (phase === "loading") {
@@ -379,6 +378,7 @@ export default function Home() {
             </div>
           ) : (
             <button
+              disabled={isSubmitting}
               onClick={stopSession}
               style={{
                 display: "inline-flex",
@@ -392,12 +392,17 @@ export default function Home() {
                 color: "var(--color-lumen)",
                 border: "none",
                 borderRadius: "100px",
-                cursor: "pointer",
+                opacity: isSubmitting ? 0.5 : 1,
+                cursor: isSubmitting ? "not-allowed" : "pointer",
                 transition: "opacity 0.15s",
                 boxShadow: "0 2px 12px rgba(26,26,26,0.15)",
               }}
-              onMouseEnter={(event) => ((event.currentTarget as HTMLElement).style.opacity = "0.85")}
-              onMouseLeave={(event) => ((event.currentTarget as HTMLElement).style.opacity = "1")}
+              onMouseEnter={(event) => {
+                if (!isSubmitting) (event.currentTarget as HTMLElement).style.opacity = "0.85";
+              }}
+              onMouseLeave={(event) => {
+                (event.currentTarget as HTMLElement).style.opacity = isSubmitting ? "0.5" : "1";
+              }}
             >
               <Stop weight="fill" size={17} />
               Stop Session
@@ -445,6 +450,7 @@ export default function Home() {
 
           <div style={{ display: "flex", gap: "8px" }}>
             <button
+              disabled={isSubmitting}
               onClick={() => { setSessionInputMode(null); setActionError(null); }}
               style={{
                 padding: "10px 20px",
@@ -455,12 +461,14 @@ export default function Home() {
                 color: "var(--color-neutral-500)",
                 border: "none",
                 borderRadius: "100px",
-                cursor: "pointer",
+                opacity: isSubmitting ? 0.5 : 1,
+                cursor: isSubmitting ? "not-allowed" : "pointer",
               }}
             >
               Cancel
             </button>
             <button
+              disabled={isSubmitting}
               onClick={startConfiguredSession}
               style={{
                 padding: "10px 24px",
@@ -471,7 +479,8 @@ export default function Home() {
                 color: "var(--color-lumen)",
                 border: "none",
                 borderRadius: "100px",
-                cursor: "pointer",
+                opacity: isSubmitting ? 0.5 : 1,
+                cursor: isSubmitting ? "not-allowed" : "pointer",
                 boxShadow:
                   sessionInputMode === "lockdown"
                     ? "0 4px 12px rgba(127, 28, 52, 0.25)"
@@ -486,6 +495,7 @@ export default function Home() {
         <>
           <div style={{ display: "flex", gap: "12px", justifyContent: "center" }}>
             <button
+              disabled={isSubmitting}
               onClick={() => setSessionInputMode("blocklist")}
               style={{
                 display: "inline-flex",
@@ -499,17 +509,20 @@ export default function Home() {
                 color: "var(--color-lumen)",
                 border: "none",
                 borderRadius: "100px",
-                cursor: "pointer",
+                opacity: isSubmitting ? 0.5 : 1,
+                cursor: isSubmitting ? "not-allowed" : "pointer",
                 transition: "opacity 0.15s, transform 0.15s",
                 boxShadow: "0 4px 20px rgba(3,79,70,0.3)",
               }}
               onMouseEnter={(event) => {
-                event.currentTarget.style.opacity = "0.9";
-                event.currentTarget.style.transform = "translateY(-1px)";
+                if (!isSubmitting) {
+                  event.currentTarget.style.opacity = "0.9";
+                  event.currentTarget.style.transform = "translateY(-1px)";
+                }
                 setHoveredSessionMode("blocklist");
               }}
               onMouseLeave={(event) => {
-                event.currentTarget.style.opacity = "1";
+                event.currentTarget.style.opacity = isSubmitting ? "0.5" : "1";
                 event.currentTarget.style.transform = "translateY(0)";
                 setHoveredSessionMode(null);
               }}
@@ -518,6 +531,7 @@ export default function Home() {
               focus
             </button>
             <button
+              disabled={isSubmitting}
               onClick={() => setSessionInputMode("lockdown")}
               style={{
                 display: "inline-flex",
@@ -531,17 +545,20 @@ export default function Home() {
                 color: "var(--color-lumen)",
                 border: "none",
                 borderRadius: "100px",
-                cursor: "pointer",
+                opacity: isSubmitting ? 0.5 : 1,
+                cursor: isSubmitting ? "not-allowed" : "pointer",
                 transition: "opacity 0.15s, transform 0.15s",
                 boxShadow: "0 4px 20px rgba(127, 28, 52, 0.3)",
               }}
               onMouseEnter={(event) => {
-                event.currentTarget.style.opacity = "0.9";
-                event.currentTarget.style.transform = "translateY(-1px)";
+                if (!isSubmitting) {
+                  event.currentTarget.style.opacity = "0.9";
+                  event.currentTarget.style.transform = "translateY(-1px)";
+                }
                 setHoveredSessionMode("lockdown");
               }}
               onMouseLeave={(event) => {
-                event.currentTarget.style.opacity = "1";
+                event.currentTarget.style.opacity = isSubmitting ? "0.5" : "1";
                 event.currentTarget.style.transform = "translateY(0)";
                 setHoveredSessionMode(null);
               }}

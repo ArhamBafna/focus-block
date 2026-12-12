@@ -1,10 +1,62 @@
 import React, { useState, useEffect, useRef } from "react";
 import { AppSettings, ChallengeProof } from "../lib/ipc";
+import { useSingleFlight } from "../lib/singleFlight";
+
+export const TYPING_CHALLENGE_TEXT =
+  "I'm stopping this focus session early because I'm letting a quick urge get the better of me. I know I set up this block when I was thinking clearly, to help me get things done. By turning it off now, I'm choosing to waste my time on cheap distractions instead of doing the actual work I promised myself I would do. I know I'll regret this choice as soon as I close this screen, but I'm still doing it. I, now, therefore, succumb to my urge and let go of the countless opportunities that will occur if I resume this session.";
+
+export function computeCountdownRemaining(
+  durationSec: number,
+  mintedAt?: number,
+  now = Date.now()
+): number {
+  return typeof mintedAt === "number"
+    ? Math.max(0, Math.ceil((mintedAt + durationSec * 1000 - now) / 1000))
+    : durationSec;
+}
+
+export function isCountdownReady(
+  timeLeft: number,
+  durationSec: number,
+  mintedAt?: number,
+  now = Date.now()
+): boolean {
+  if (timeLeft > 0) return false;
+  return typeof mintedAt !== "number" || computeCountdownRemaining(durationSec, mintedAt, now) <= 0;
+}
+
+export function isTypingChallengeValid(input: string): boolean {
+  return input === TYPING_CHALLENGE_TEXT;
+}
+
+export function isMathInputValid(
+  input: string,
+  questionText: string,
+  showError: boolean
+): boolean {
+  return questionText !== "" && !showError && /^-?\d+$/.test(input);
+}
+
+export function evaluateReflectionChallenge(input: string) {
+  const lengthOk = input.length >= 80 && input.length <= 400;
+  const noRepeats = !/(.)\1{3,}/.test(input);
+  const words = input.toLowerCase().split(/\s+/).filter((w) => w.length > 0);
+  const wordsOk = words.length >= 15;
+  const varietyOk = words.length > 0 ? new Set(words).size / words.length >= 0.5 : false;
+  return {
+    lengthOk,
+    noRepeats,
+    words,
+    wordsOk,
+    varietyOk,
+    isValid: lengthOk && noRepeats && wordsOk && varietyOk,
+  };
+}
 
 interface Props {
   challengeType: string;
   onSuccess: (proof: ChallengeProof) => Promise<void> | void;
-  onCancel: () => void;
+  onCancel: () => Promise<void> | void;
   settings: AppSettings;
   mintedAt?: number;
   countdownDurationSec?: number;
@@ -21,6 +73,7 @@ export function ChallengeGate({
   error,
 }: Props) {
   const [bypassCount, setBypassCount] = useState(0);
+  const { inFlight: submitting, run: runSingleFlight } = useSingleFlight();
 
   const handleTitleClick = () => {
     const newCount = bypassCount + 1;
@@ -28,6 +81,18 @@ export function ChallengeGate({
     if (newCount >= 5) {
       void onSuccess({ type: "bypass", clicks: newCount });
     }
+  };
+
+  const submitChallenge = (proof: ChallengeProof) => {
+    void runSingleFlight(async () => {
+      await onSuccess(proof);
+    });
+  };
+
+  const handleCancel = () => {
+    void runSingleFlight(async () => {
+      await onCancel();
+    });
   };
 
   return (
@@ -62,25 +127,39 @@ export function ChallengeGate({
             settings={settings}
             mintedAt={mintedAt}
             countdownDurationSec={countdownDurationSec}
-            onSuccess={() => void onSuccess({ type: "countdown" })}
+            submitting={submitting}
+            onSuccess={() => submitChallenge({ type: "countdown" })}
           />
         )}
         {challengeType === "typing" && (
-          <TypingChallenge onSuccess={(text) => void onSuccess({ type: "typing", text })} />
+          <TypingChallenge
+            submitting={submitting}
+            onSuccess={(text) => submitChallenge({ type: "typing", text })}
+          />
         )}
         {challengeType === "pattern" && (
-          <PatternChallenge onSuccess={(sequence) => void onSuccess({ type: "pattern", sequence })} />
+          <PatternChallenge
+            submitting={submitting}
+            onSuccess={(sequence) => submitChallenge({ type: "pattern", sequence })}
+          />
         )}
         {challengeType === "math" && (
-          <MathChallenge onSuccess={(answers) => void onSuccess({ type: "math", answers })} />
+          <MathChallenge
+            submitting={submitting}
+            onSuccess={(answers) => submitChallenge({ type: "math", answers })}
+          />
         )}
         {challengeType === "reflection" && (
-          <ReflectionChallenge onSuccess={(text) => void onSuccess({ type: "reflection", text })} />
+          <ReflectionChallenge
+            submitting={submitting}
+            onSuccess={(text) => submitChallenge({ type: "reflection", text })}
+          />
         )}
       </div>
 
       <button
-        onClick={onCancel}
+        disabled={submitting}
+        onClick={handleCancel}
         style={{
           marginTop: "24px",
           padding: "10px 20px",
@@ -88,7 +167,8 @@ export function ChallengeGate({
           border: "none",
           background: "var(--color-surface)",
           color: "var(--color-neutral-600)",
-          cursor: "pointer",
+          opacity: submitting ? 0.5 : 1,
+          cursor: submitting ? "not-allowed" : "pointer",
           fontWeight: 600,
           fontFamily: "var(--font-sans)"
         }}
@@ -103,18 +183,17 @@ function CountdownChallenge({
   settings,
   mintedAt,
   countdownDurationSec,
+  submitting,
   onSuccess,
 }: {
   settings: AppSettings;
   mintedAt?: number;
   countdownDurationSec?: number;
+  submitting: boolean;
   onSuccess: () => void;
 }) {
   const durationSec = countdownDurationSec || settings.challenge_countdown_duration || 30;
-  const computeRemaining = () =>
-    typeof mintedAt === "number"
-      ? Math.max(0, Math.ceil((mintedAt + durationSec * 1000 - Date.now()) / 1000))
-      : durationSec;
+  const computeRemaining = () => computeCountdownRemaining(durationSec, mintedAt);
 
   const [timeLeft, setTimeLeft] = useState(computeRemaining);
   const [breathePhase, setBreathePhase] = useState("Breathe In");
@@ -152,6 +231,14 @@ function CountdownChallenge({
     100% { transform: scale(0.5); } /* Exhale 6s */
   }`;
 
+  const isReady = isCountdownReady(timeLeft, durationSec, mintedAt);
+  const isDisabled = !isReady || submitting;
+
+  const handleSubmit = () => {
+    if (!isCountdownReady(timeLeft, durationSec, mintedAt) || submitting) return;
+    onSuccess();
+  };
+
   return (
     <div style={{ textAlign: "center" }}>
       <style>{breatheStyles}</style>
@@ -168,9 +255,9 @@ function CountdownChallenge({
       )}
       <div style={{ fontSize: "40px", fontWeight: "bold", color: "var(--color-fathom)", fontVariantNumeric: "tabular-nums" }}>{timeLeft}s</div>
       <button
-        disabled={timeLeft > 0}
-        onClick={onSuccess}
-        style={{ marginTop: "20px", width: "100%", opacity: timeLeft > 0 ? 0.5 : 1, padding: "10px 20px", background: "var(--color-vast)", color: "white", borderRadius: "100px", border: "none", cursor: timeLeft > 0 ? "not-allowed" : "pointer", fontWeight: 600 }}
+        disabled={isDisabled}
+        onClick={handleSubmit}
+        style={{ marginTop: "20px", width: "100%", opacity: isDisabled ? 0.5 : 1, padding: "10px 20px", background: "var(--color-vast)", color: "white", borderRadius: "100px", border: "none", cursor: isDisabled ? "not-allowed" : "pointer", fontWeight: 600 }}
       >
         End Session
       </button>
@@ -183,8 +270,14 @@ function CountdownChallenge({
   )
 }
 
-function TypingChallenge({ onSuccess }: { onSuccess: (text: string) => void }) {
-  const textToType = "I'm stopping this focus session early because I'm letting a quick urge get the better of me. I know I set up this block when I was thinking clearly, to help me get things done. By turning it off now, I'm choosing to waste my time on cheap distractions instead of doing the actual work I promised myself I would do. I know I'll regret this choice as soon as I close this screen, but I'm still doing it. I, now, therefore, succumb to my urge and let go of the countless opportunities that will occur if I resume this session.";
+function TypingChallenge({
+  submitting,
+  onSuccess,
+}: {
+  submitting: boolean;
+  onSuccess: (text: string) => void;
+}) {
+  const textToType = TYPING_CHALLENGE_TEXT;
   const [input, setInput] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
@@ -210,6 +303,18 @@ function TypingChallenge({ onSuccess }: { onSuccess: (text: string) => void }) {
     }
   };
 
+  const isValid = isTypingChallengeValid(input);
+  const isDisabled = !isValid || submitting;
+
+  const handleSubmit = () => {
+    if (submitting) return;
+    if (!isTypingChallengeValid(input)) {
+      setErrorMsg("You must complete the text exactly to end the session.");
+      return;
+    }
+    onSuccess(input);
+  };
+
   return (
     <div>
       <p style={{ userSelect: "none", fontSize: "13px", lineHeight: "1.5", color: "var(--color-neutral-600)", background: "var(--color-surface)", padding: "12px", borderRadius: "8px", marginBottom: "16px", marginTop: 0 }}>
@@ -231,11 +336,9 @@ function TypingChallenge({ onSuccess }: { onSuccess: (text: string) => void }) {
       />
       {errorMsg && <div style={{ fontSize: "12px", color: "var(--color-pulse)", marginTop: "8px", fontWeight: 500 }}>{errorMsg}</div>}
       <button
-        onClick={() => {
-          if (input === textToType) onSuccess(input);
-          else setErrorMsg("You must complete the text exactly to end the session.");
-        }}
-        style={{ marginTop: "16px", width: "100%", opacity: input !== textToType ? 0.5 : 1, padding: "10px", background: "var(--color-vast)", color: "white", borderRadius: "100px", border: "none", cursor: input !== textToType ? "not-allowed" : "pointer", fontWeight: 600 }}
+        disabled={isDisabled}
+        onClick={handleSubmit}
+        style={{ marginTop: "16px", width: "100%", opacity: isDisabled ? 0.5 : 1, padding: "10px", background: "var(--color-vast)", color: "white", borderRadius: "100px", border: "none", cursor: isDisabled ? "not-allowed" : "pointer", fontWeight: 600 }}
       >
         End Session
       </button>
@@ -243,7 +346,13 @@ function TypingChallenge({ onSuccess }: { onSuccess: (text: string) => void }) {
   )
 }
 
-function PatternChallenge({ onSuccess }: { onSuccess: (sequence: number[]) => void }) {
+function PatternChallenge({
+  submitting,
+  onSuccess,
+}: {
+  submitting: boolean;
+  onSuccess: (sequence: number[]) => void;
+}) {
   const [level, setLevel] = useState(1);
   const [sequence, setSequence] = useState<number[]>([]);
   const [userSequence, setUserSequence] = useState<number[]>([]);
@@ -305,7 +414,7 @@ function PatternChallenge({ onSuccess }: { onSuccess: (sequence: number[]) => vo
   };
 
   const handleBlockClick = (index: number) => {
-    if (playing || showError || levelSuccess) return;
+    if (playing || showError || levelSuccess || submitting || sequence.length === 0) return;
 
     // Visual feedback for clicking
     if (clickTimeoutRef.current) {
@@ -326,9 +435,9 @@ function PatternChallenge({ onSuccess }: { onSuccess: (sequence: number[]) => vo
     }
 
     if (newUserSeq.length === sequence.length) {
-      if (sequence.length >= 10) {
+      if (sequence.length >= 10 && newUserSeq.every((v, i) => v === sequence[i])) {
         onSuccess(newUserSeq);
-      } else {
+      } else if (sequence.length < 10) {
         setLevelSuccess(true);
         levelUpTimeoutRef.current = window.setTimeout(() => {
           if (!aliveRef.current) return;
@@ -352,8 +461,9 @@ function PatternChallenge({ onSuccess }: { onSuccess: (sequence: number[]) => vo
           <div style={{ position: "absolute", inset: 0, background: "rgba(255,255,255,0.85)", backdropFilter: "blur(2px)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", zIndex: 10, borderRadius: "10px" }}>
             <div style={{ color: "var(--color-pulse)", fontWeight: 600, marginBottom: "12px", fontSize: "14px", textAlign: "center" }}>Incorrect pattern!</div>
             <button
+              disabled={submitting}
               onClick={() => { setShowError(false); setErrorBlock(null); startLevel(1, true); }}
-              style={{ padding: "8px 16px", background: "var(--color-vast)", color: "white", border: "none", borderRadius: "100px", cursor: "pointer", fontWeight: 600, fontSize: "13px" }}
+              style={{ padding: "8px 16px", background: "var(--color-vast)", color: "white", border: "none", borderRadius: "100px", opacity: submitting ? 0.5 : 1, cursor: submitting ? "not-allowed" : "pointer", fontWeight: 600, fontSize: "13px" }}
             >
               Restart
             </button>
@@ -383,7 +493,13 @@ function PatternChallenge({ onSuccess }: { onSuccess: (sequence: number[]) => vo
 
 type MathAnswer = { a: number; b: number; op: "mul" | "sub"; answer: number };
 
-function MathChallenge({ onSuccess }: { onSuccess: (answers: MathAnswer[]) => void }) {
+function MathChallenge({
+  submitting,
+  onSuccess,
+}: {
+  submitting: boolean;
+  onSuccess: (answers: MathAnswer[]) => void;
+}) {
   const [questionsSolved, setQuestionsSolved] = useState(0);
   const [solvedAnswers, setSolvedAnswers] = useState<MathAnswer[]>([]);
   const [currentQ, setCurrentQ] = useState<{ q: string; a: number; b: number; op: "mul" | "sub"; answer: number }>({
@@ -422,14 +538,20 @@ function MathChallenge({ onSuccess }: { onSuccess: (answers: MathAnswer[]) => vo
     setCurrentQ(generateQ());
   }, []);
 
+  const isAnswerReady = isMathInputValid(input, currentQ.q, showError) && !submitting;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (parseInt(input, 10) === currentQ.answer) {
+    if (!isMathInputValid(input, currentQ.q, showError) || submitting) return;
+    const parsed = Number.parseInt(input, 10);
+    if (!Number.isFinite(parsed)) return;
+
+    if (parsed === currentQ.answer) {
       const nextSolved = [
         ...solvedAnswers,
         { a: currentQ.a, b: currentQ.b, op: currentQ.op, answer: currentQ.answer },
       ];
-      if (questionsSolved + 1 >= 3) {
+      if (nextSolved.length >= 3) {
         onSuccess(nextSolved);
       } else {
         setSolvedAnswers(nextSolved);
@@ -476,7 +598,7 @@ function MathChallenge({ onSuccess }: { onSuccess: (answers: MathAnswer[]) => vo
           inputMode="numeric"
           pattern="[0-9-]*"
           value={input}
-          disabled={showError}
+          disabled={showError || submitting}
           onChange={e => {
             const val = e.target.value;
             if (val === "" || /^-?\d*$/.test(val)) {
@@ -486,7 +608,7 @@ function MathChallenge({ onSuccess }: { onSuccess: (answers: MathAnswer[]) => vo
           style={{ width: "120px", fontSize: "24px", padding: "12px", textAlign: "center", borderRadius: "8px", border: showError ? "1px solid var(--color-pulse)" : "1px solid var(--color-neutral-200)", outline: "none", fontWeight: 600, color: showError ? "var(--color-pulse)" : "var(--color-vast)", animation: shake ? "shake 0.2s ease-in-out 0s 2" : "none", transition: "border 0.2s, color 0.2s" }}
           autoFocus
         />
-        <button type="submit" style={{ display: "none" }}>Submit</button>
+        <button type="submit" disabled={!isAnswerReady} style={{ display: "none" }}>Submit</button>
       </form>
       <div style={{ marginTop: "16px", fontSize: "12px", color: showError ? "var(--color-pulse)" : "var(--color-neutral-400)", fontWeight: showError ? 600 : 400 }}>
         {showError ? "Incorrect! Progress reset." : "Press Enter to submit. A mistake resets progress."}
@@ -495,16 +617,23 @@ function MathChallenge({ onSuccess }: { onSuccess: (answers: MathAnswer[]) => vo
   )
 }
 
-function ReflectionChallenge({ onSuccess }: { onSuccess: (text: string) => void }) {
+function ReflectionChallenge({
+  submitting,
+  onSuccess,
+}: {
+  submitting: boolean;
+  onSuccess: (text: string) => void;
+}) {
   const [input, setInput] = useState("");
 
-  const lengthOk = input.length >= 80 && input.length <= 400;
-  const noRepeats = !/(.)\1{3,}/.test(input);
-  const words = input.toLowerCase().split(/\s+/).filter(w => w.length > 0);
-  const wordsOk = words.length >= 15;
-  const varietyOk = words.length > 0 ? (new Set(words).size / words.length >= 0.5) : false;
+  const { lengthOk, noRepeats, words, wordsOk, varietyOk, isValid } =
+    evaluateReflectionChallenge(input);
+  const isDisabled = !isValid || submitting;
 
-  const isValid = lengthOk && noRepeats && wordsOk && varietyOk;
+  const handleSubmit = () => {
+    if (!evaluateReflectionChallenge(input).isValid || submitting) return;
+    onSuccess(input);
+  };
 
   return (
     <div>
@@ -535,9 +664,9 @@ function ReflectionChallenge({ onSuccess }: { onSuccess: (text: string) => void 
       </div>
 
       <button
-        disabled={!isValid}
-        onClick={() => onSuccess(input)}
-        style={{ marginTop: "16px", width: "100%", opacity: !isValid ? 0.5 : 1, padding: "10px", background: "var(--color-vast)", color: "white", borderRadius: "100px", border: "none", cursor: !isValid ? "not-allowed" : "pointer", fontWeight: 600 }}
+        disabled={isDisabled}
+        onClick={handleSubmit}
+        style={{ marginTop: "16px", width: "100%", opacity: isDisabled ? 0.5 : 1, padding: "10px", background: "var(--color-vast)", color: "white", borderRadius: "100px", border: "none", cursor: isDisabled ? "not-allowed" : "pointer", fontWeight: 600 }}
       >
         End Session
       </button>
