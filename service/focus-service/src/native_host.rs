@@ -441,17 +441,27 @@ mod windows_host {
             for allowed in [
                 IpcRequest::AddBlocklist {
                     domain: "youtube.com".into(),
+                    client_ts: 0,
                 },
-                IpcRequest::RemoveBlocklist { id: 1 },
+                IpcRequest::RemoveBlocklist {
+                    id: 1,
+                    client_ts: 0,
+                },
                 IpcRequest::RemoveBlocklistDomain {
                     domain: "youtube.com".into(),
+                    client_ts: 0,
                 },
                 IpcRequest::AddWhitelist {
                     domain: "mail.example".into(),
+                    client_ts: 0,
                 },
-                IpcRequest::RemoveWhitelist { id: 2 },
+                IpcRequest::RemoveWhitelist {
+                    id: 2,
+                    client_ts: 0,
+                },
                 IpcRequest::RemoveWhitelistDomain {
                     domain: "mail.example".into(),
+                    client_ts: 0,
                 },
             ] {
                 assert!(native_request_allowed(&allowed), "{allowed:?}");

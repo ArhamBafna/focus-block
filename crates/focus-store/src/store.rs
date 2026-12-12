@@ -4,11 +4,12 @@ use crate::migrations::{SCHEMA, SEED_PRESETS};
 use chrono::{DateTime, Utc};
 use focus_core::protocol::DomainEntry;
 use focus_core::{
-    normalize_domain, AppBlockEntry, AppBlockTarget, Preset, Schedule, Session, SessionMode,
-    TemporaryAllowRecord,
+    normalize_domain_or_wildcard, AppBlockEntry, AppBlockTarget, Preset, Schedule, Session,
+    SessionMode, TemporaryAllowRecord,
 };
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
 use uuid::Uuid;
 
 /// Every setting default is declared here and nowhere else. `migrate` seeds
@@ -27,6 +28,7 @@ pub const MAX_LIST_ENTRIES: usize = 2000;
 pub struct FocusStore {
     conn: Connection,
     path: PathBuf,
+    last_default_ts: AtomicI64,
 }
 
 impl FocusStore {
@@ -52,6 +54,7 @@ impl FocusStore {
         let store = Self {
             conn,
             path: path.to_path_buf(),
+            last_default_ts: AtomicI64::new(0),
         };
         store.migrate()?;
         Ok(store)
@@ -79,6 +82,8 @@ impl FocusStore {
 
     fn migrate(&self) -> Result<(), StoreError> {
         self.conn.execute_batch(SCHEMA)?;
+        self.add_domain_updated_at_column("blocklist_domains")?;
+        self.add_domain_updated_at_column("whitelist_domains")?;
         self.add_sessions_app_target_snapshot_column()?;
         self.add_sessions_scheduled_schedule_id_column()?;
         self.add_sessions_temporary_allows_column()?;
@@ -176,6 +181,25 @@ impl FocusStore {
     // difference between them. Public methods keep their names so callers and
     // the IPC surface are untouched.
 
+    /// Generates a monotonic millisecond timestamp for internal/test convenience
+    /// wrappers so sequential calls within the same millisecond remain ordered.
+    fn next_default_ts(&self) -> i64 {
+        let now = Utc::now().timestamp_millis();
+        let mut prev = self.last_default_ts.load(Ordering::Relaxed);
+        loop {
+            let next = now.max(prev + 1);
+            match self.last_default_ts.compare_exchange_weak(
+                prev,
+                next,
+                Ordering::SeqCst,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return next,
+                Err(actual) => prev = actual,
+            }
+        }
+    }
+
     fn list_domains_in(&self, table: &'static str) -> Result<Vec<DomainEntry>, StoreError> {
         let mut stmt = self
             .conn
@@ -191,60 +215,157 @@ impl FocusStore {
         Ok(entries)
     }
 
-    fn add_domain_to(&self, table: &'static str, domain: &str) -> Result<i64, StoreError> {
-        let domain =
-            normalize_domain(domain).ok_or_else(|| StoreError::Message("invalid domain".into()))?;
+    // Tombstones are retained without TTL/count eviction because the Chrome
+    // extension's offline sync queue has no expiry: pruning a tombstone could
+    // let an older queued add resurrect a removed domain. Growth is bounded to
+    // at most one small row per distinct removed domain string.
+    fn add_domain_to_at(
+        &self,
+        table: &'static str,
+        domain: &str,
+        client_ts: i64,
+    ) -> Result<i64, StoreError> {
+        let domain = normalize_domain_or_wildcard(domain)
+            .ok_or_else(|| StoreError::Message("invalid domain".into()))?;
+        let tx = self.conn.unchecked_transaction()?;
+
+        let existing: Option<(i64, i64)> = tx
+            .query_row(
+                &format!("SELECT id, updated_at FROM {table} WHERE domain = ?1"),
+                params![&domain],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let tombstone_ts: Option<i64> = tx
+            .query_row(
+                "SELECT deleted_at FROM domain_tombstones WHERE list = ?1 AND domain = ?2",
+                params![table, &domain],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        if let Some((existing_id, existing_updated_at)) = existing {
+            if client_ts <= existing_updated_at
+                || tombstone_ts.is_some_and(|deleted_at| client_ts < deleted_at)
+            {
+                tx.commit()?;
+                return Ok(existing_id);
+            }
+            tx.execute(
+                &format!("UPDATE {table} SET updated_at = ?2 WHERE id = ?1"),
+                params![existing_id, client_ts],
+            )?;
+            tx.execute(
+                "DELETE FROM domain_tombstones WHERE list = ?1 AND domain = ?2",
+                params![table, &domain],
+            )?;
+            tx.commit()?;
+            return Ok(existing_id);
+        }
+
+        if tombstone_ts.is_some_and(|deleted_at| client_ts < deleted_at) {
+            // Stale add suppressed by a newer removal tombstone.
+            tx.commit()?;
+            return Ok(0);
+        }
+
         // A list has a hard ceiling. Two Chrome rules are generated per entry, so
         // an unbounded list both pushes the policy snapshot past the 1 MiB
         // native-messaging frame cap and, in the browser, walks the whole bridge
-        // off Chrome's dynamic-rule ceiling (FB-SEC-006, FB-SEC-011). Re-adding
-        // an entry that is already present never counts against the ceiling.
-        let already_present: i64 = self.conn.query_row(
-            &format!("SELECT COUNT(*) FROM {table} WHERE domain = ?1"),
-            params![&domain],
-            |row| row.get(0),
-        )?;
-        if already_present == 0 {
-            let count: i64 = self
-                .conn
-                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))?;
-            if count >= MAX_LIST_ENTRIES as i64 {
-                return Err(StoreError::Message(format!(
-                    "this list is limited to {MAX_LIST_ENTRIES} entries"
-                )));
-            }
+        // off Chrome's dynamic-rule ceiling (FB-SEC-006, FB-SEC-011).
+        let count: i64 = tx.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))?;
+        if count >= MAX_LIST_ENTRIES as i64 {
+            return Err(StoreError::Message(format!(
+                "this list is limited to {MAX_LIST_ENTRIES} entries"
+            )));
         }
-        self.conn.execute(
-            &format!("INSERT OR IGNORE INTO {table} (domain) VALUES (?1)"),
-            params![domain],
+
+        tx.execute(
+            &format!("INSERT INTO {table} (domain, updated_at) VALUES (?1, ?2)"),
+            params![&domain, client_ts],
         )?;
-        // INSERT OR IGNORE keeps the previous last_insert_rowid on a duplicate,
-        // which may be an unrelated row from another table. The id the caller
-        // gets must always be the id of the row that carries this domain.
-        let id: i64 = self.conn.query_row(
-            &format!("SELECT id FROM {table} WHERE domain = ?1"),
-            params![domain],
-            |row| row.get(0),
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "DELETE FROM domain_tombstones WHERE list = ?1 AND domain = ?2",
+            params![table, &domain],
         )?;
+        tx.commit()?;
         Ok(id)
     }
 
-    fn remove_domain_from(&self, table: &'static str, id: i64) -> Result<(), StoreError> {
-        self.conn
-            .execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id])?;
+    fn apply_domain_removal(
+        tx: &rusqlite::Transaction<'_>,
+        table: &'static str,
+        domain: &str,
+        row_updated_at: Option<i64>,
+        client_ts: i64,
+    ) -> Result<(), StoreError> {
+        let tombstone_ts: Option<i64> = tx
+            .query_row(
+                "SELECT deleted_at FROM domain_tombstones WHERE list = ?1 AND domain = ?2",
+                params![table, domain],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if row_updated_at.is_some_and(|updated_at| client_ts <= updated_at)
+            || tombstone_ts.is_some_and(|deleted_at| client_ts <= deleted_at)
+        {
+            return Ok(());
+        }
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE domain = ?1"),
+            params![domain],
+        )?;
+        tx.execute(
+            "INSERT INTO domain_tombstones (list, domain, deleted_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(list, domain) DO UPDATE SET deleted_at = excluded.deleted_at",
+            params![table, domain, client_ts],
+        )?;
+        Ok(())
+    }
+
+    fn remove_domain_from_at(
+        &self,
+        table: &'static str,
+        id: i64,
+        client_ts: i64,
+    ) -> Result<(), StoreError> {
+        let tx = self.conn.unchecked_transaction()?;
+        let row: Option<(String, i64)> = tx
+            .query_row(
+                &format!("SELECT domain, updated_at FROM {table} WHERE id = ?1"),
+                params![id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((domain, updated_at)) = row {
+            Self::apply_domain_removal(&tx, table, &domain, Some(updated_at), client_ts)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
     /// Delete by the normalized domain string. Browser mutations know the
     /// domain they displayed, never the database primary key, so matching on
-    /// the same normalization used by `add_domain_to` is the only safe target.
-    fn remove_domain_value_from(&self, table: &'static str, domain: &str) -> Result<(), StoreError> {
-        let domain =
-            normalize_domain(domain).ok_or_else(|| StoreError::Message("invalid domain".into()))?;
-        self.conn.execute(
-            &format!("DELETE FROM {table} WHERE domain = ?1"),
-            params![domain],
-        )?;
+    /// the same normalization used by `add_domain_to_at` is the only safe target.
+    fn remove_domain_value_from_at(
+        &self,
+        table: &'static str,
+        domain: &str,
+        client_ts: i64,
+    ) -> Result<(), StoreError> {
+        let domain = normalize_domain_or_wildcard(domain)
+            .ok_or_else(|| StoreError::Message("invalid domain".into()))?;
+        let tx = self.conn.unchecked_transaction()?;
+        let row_updated_at: Option<i64> = tx
+            .query_row(
+                &format!("SELECT updated_at FROM {table} WHERE domain = ?1"),
+                params![&domain],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Self::apply_domain_removal(&tx, table, &domain, row_updated_at, client_ts)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -252,16 +373,38 @@ impl FocusStore {
         self.list_domains_in("blocklist_domains")
     }
 
+    pub fn add_blocklist_at(&self, domain: &str, client_ts: i64) -> Result<i64, StoreError> {
+        self.add_domain_to_at("blocklist_domains", domain, client_ts)
+    }
+
+    pub fn remove_blocklist_at(&self, id: i64, client_ts: i64) -> Result<(), StoreError> {
+        self.remove_domain_from_at("blocklist_domains", id, client_ts)
+    }
+
+    pub fn remove_blocklist_domain_at(
+        &self,
+        domain: &str,
+        client_ts: i64,
+    ) -> Result<(), StoreError> {
+        self.remove_domain_value_from_at("blocklist_domains", domain, client_ts)
+    }
+
+    /// Convenience helper for internal/test callers without an explicit timestamp.
+    /// Assigns a monotonic current timestamp; service IPC handlers call `add_blocklist_at`.
     pub fn add_blocklist(&self, domain: &str) -> Result<i64, StoreError> {
-        self.add_domain_to("blocklist_domains", domain)
+        self.add_blocklist_at(domain, self.next_default_ts())
     }
 
+    /// Convenience helper for internal/test callers without an explicit timestamp.
+    /// Assigns a monotonic current timestamp; service IPC handlers call `remove_blocklist_at`.
     pub fn remove_blocklist(&self, id: i64) -> Result<(), StoreError> {
-        self.remove_domain_from("blocklist_domains", id)
+        self.remove_blocklist_at(id, self.next_default_ts())
     }
 
+    /// Convenience helper for internal/test callers without an explicit timestamp.
+    /// Assigns a monotonic current timestamp; service IPC handlers call `remove_blocklist_domain_at`.
     pub fn remove_blocklist_domain(&self, domain: &str) -> Result<(), StoreError> {
-        self.remove_domain_value_from("blocklist_domains", domain)
+        self.remove_blocklist_domain_at(domain, self.next_default_ts())
     }
 
     pub fn list_app_block_targets(&self) -> Result<Vec<AppBlockEntry>, StoreError> {
@@ -322,16 +465,38 @@ impl FocusStore {
         self.list_domains_in("whitelist_domains")
     }
 
+    pub fn add_whitelist_at(&self, domain: &str, client_ts: i64) -> Result<i64, StoreError> {
+        self.add_domain_to_at("whitelist_domains", domain, client_ts)
+    }
+
+    pub fn remove_whitelist_at(&self, id: i64, client_ts: i64) -> Result<(), StoreError> {
+        self.remove_domain_from_at("whitelist_domains", id, client_ts)
+    }
+
+    pub fn remove_whitelist_domain_at(
+        &self,
+        domain: &str,
+        client_ts: i64,
+    ) -> Result<(), StoreError> {
+        self.remove_domain_value_from_at("whitelist_domains", domain, client_ts)
+    }
+
+    /// Convenience helper for internal/test callers without an explicit timestamp.
+    /// Assigns a monotonic current timestamp; service IPC handlers call `add_whitelist_at`.
     pub fn add_whitelist(&self, domain: &str) -> Result<i64, StoreError> {
-        self.add_domain_to("whitelist_domains", domain)
+        self.add_whitelist_at(domain, self.next_default_ts())
     }
 
+    /// Convenience helper for internal/test callers without an explicit timestamp.
+    /// Assigns a monotonic current timestamp; service IPC handlers call `remove_whitelist_at`.
     pub fn remove_whitelist(&self, id: i64) -> Result<(), StoreError> {
-        self.remove_domain_from("whitelist_domains", id)
+        self.remove_whitelist_at(id, self.next_default_ts())
     }
 
+    /// Convenience helper for internal/test callers without an explicit timestamp.
+    /// Assigns a monotonic current timestamp; service IPC handlers call `remove_whitelist_domain_at`.
     pub fn remove_whitelist_domain(&self, domain: &str) -> Result<(), StoreError> {
-        self.remove_domain_value_from("whitelist_domains", domain)
+        self.remove_whitelist_domain_at(domain, self.next_default_ts())
     }
 
     pub fn blocklist_domains(&self) -> Result<Vec<String>, StoreError> {
@@ -574,6 +739,20 @@ impl FocusStore {
         } else {
             Ok(None)
         }
+    }
+
+    fn add_domain_updated_at_column(&self, table: &str) -> Result<(), StoreError> {
+        let mut stmt = self.conn.prepare(&format!("PRAGMA table_info({table})"))?;
+        let columns = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        if !columns.iter().any(|column| column == "updated_at") {
+            self.conn.execute_batch(&format!(
+                "ALTER TABLE {table} ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;"
+            ))?;
+        }
+        Ok(())
     }
 
     fn add_sessions_scheduled_schedule_id_column(&self) -> Result<(), StoreError> {
@@ -1240,5 +1419,223 @@ mod tests {
         assert_eq!(history[0].temp_allow_count, 0);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn newer_add_then_older_add_keeps_newer_timestamp() {
+        let store = memory_store();
+        let id1 = store
+            .add_blocklist_at("youtube.com", 2_000)
+            .expect("newer add");
+        let id2 = store
+            .add_blocklist_at("youtube.com", 1_000)
+            .expect("older add is no-op");
+        assert_eq!(id1, id2);
+
+        let updated_at: i64 = store
+            .conn
+            .query_row(
+                "SELECT updated_at FROM blocklist_domains WHERE id = ?1",
+                params![id1],
+                |row| row.get(0),
+            )
+            .expect("read updated_at");
+        assert_eq!(updated_at, 2_000);
+
+        // A removal at 1_500 must be rejected because updated_at stayed at 2_000.
+        store
+            .remove_blocklist_domain_at("youtube.com", 1_500)
+            .expect("stale remove is no-op");
+        assert_eq!(
+            store.blocklist_domains().expect("domains"),
+            vec!["youtube.com".to_string()]
+        );
+    }
+
+    #[test]
+    fn newer_remove_then_older_add_stays_removed_for_domain_and_id() {
+        let store = memory_store();
+        // Remove by domain when row exists, then replay older add.
+        store
+            .add_blocklist_at("youtube.com", 1_000)
+            .expect("initial add");
+        store
+            .remove_blocklist_domain_at("youtube.com", 2_000)
+            .expect("newer remove by domain");
+        let stale_id = store
+            .add_blocklist_at("youtube.com", 1_500)
+            .expect("older add is no-op");
+        assert_eq!(stale_id, 0);
+        assert!(store.blocklist_domains().expect("domains").is_empty());
+
+        // Remove by id, then replay older add.
+        let white_id = store
+            .add_whitelist_at("mail.example", 1_000)
+            .expect("initial whitelist add");
+        store
+            .remove_whitelist_at(white_id, 2_000)
+            .expect("newer remove by id");
+        let stale_white_id = store
+            .add_whitelist_at("mail.example", 1_500)
+            .expect("older whitelist add is no-op");
+        assert_eq!(stale_white_id, 0);
+        assert!(store.whitelist_domains().expect("domains").is_empty());
+
+        // Remove by domain even when no row exists records a tombstone that blocks older adds.
+        store
+            .remove_blocklist_domain_at("never-existed.com", 3_000)
+            .expect("tombstone absent domain");
+        assert_eq!(
+            store
+                .add_blocklist_at("never-existed.com", 2_500)
+                .expect("older add suppressed"),
+            0
+        );
+        assert!(store.blocklist_domains().expect("domains").is_empty());
+
+        // An add at least as new as the tombstone clears it and succeeds.
+        let resurrected = store
+            .add_blocklist_at("never-existed.com", 3_000)
+            .expect("equal ts add clears tombstone");
+        assert!(resurrected > 0);
+        assert_eq!(
+            store.blocklist_domains().expect("domains"),
+            vec!["never-existed.com".to_string()]
+        );
+    }
+
+    #[test]
+    fn older_remove_cannot_delete_newer_add() {
+        let store = memory_store();
+        let block_id = store
+            .add_blocklist_at("reddit.com", 5_000)
+            .expect("newer add");
+        store
+            .remove_blocklist_domain_at("reddit.com", 4_000)
+            .expect("older domain remove is no-op");
+        store
+            .remove_blocklist_at(block_id, 4_500)
+            .expect("older id remove is no-op");
+        // Equal timestamp remove also loses to add.
+        store
+            .remove_blocklist_at(block_id, 5_000)
+            .expect("equal ts remove is no-op");
+
+        assert_eq!(
+            store.blocklist_domains().expect("domains"),
+            vec!["reddit.com".to_string()]
+        );
+    }
+
+    #[test]
+    fn unrelated_domains_edited_at_different_times_both_survive() {
+        let store = memory_store();
+        store
+            .add_blocklist_at("later.example", 10_000)
+            .expect("newer domain");
+        // Older edit to a distinct domain must NOT be dropped by a list-wide watermark.
+        store
+            .add_blocklist_at("earlier.example", 2_000)
+            .expect("older unrelated domain");
+
+        assert_eq!(
+            store.blocklist_domains().expect("domains"),
+            vec!["earlier.example".to_string(), "later.example".to_string()]
+        );
+    }
+
+    #[test]
+    fn migrates_legacy_domain_tables_without_updated_at_or_tombstones() {
+        let dir = temp_case_dir("domain-lww-migration");
+        let db_path = dir.join("data.db");
+
+        {
+            let conn = Connection::open(&db_path).expect("open raw sqlite");
+            conn.execute_batch(
+                "CREATE TABLE blocklist_domains (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    domain TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                );
+                CREATE TABLE whitelist_domains (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    domain TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                );
+                INSERT INTO blocklist_domains (domain) VALUES ('legacy-block.com');
+                INSERT INTO whitelist_domains (domain) VALUES ('legacy-allow.com');",
+            )
+            .expect("seed legacy schema");
+        }
+
+        let store = FocusStore::open(&db_path).expect("open migrated store");
+        assert_eq!(
+            store.blocklist_domains().expect("blocklist"),
+            vec!["legacy-block.com".to_string()]
+        );
+        assert_eq!(
+            store.whitelist_domains().expect("whitelist"),
+            vec!["legacy-allow.com".to_string()]
+        );
+
+        let block_ts: i64 = store
+            .conn
+            .query_row(
+                "SELECT updated_at FROM blocklist_domains WHERE domain = 'legacy-block.com'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("legacy updated_at");
+        assert_eq!(block_ts, 0);
+
+        // Real timestamps > 0 apply cleanly on migrated rows and tombstones work.
+        store
+            .remove_blocklist_domain_at("legacy-block.com", 1_000)
+            .expect("remove migrated row");
+        assert!(store.blocklist_domains().expect("blocklist empty").is_empty());
+        assert_eq!(
+            store
+                .add_blocklist_at("legacy-block.com", 500)
+                .expect("stale add blocked by tombstone"),
+            0
+        );
+
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn domain_lists_accept_four_char_wildcards_and_reject_short_ones() {
+        let store = memory_store();
+        store
+            .add_blocklist_at("  *Game ", 100)
+            .expect("accept 4-char wildcard");
+        store
+            .add_whitelist_at("*google.com", 100)
+            .expect("accept domain-like wildcard");
+        assert!(store.add_blocklist_at("*e", 100).is_err());
+        assert!(store.add_blocklist_at("*abc", 100).is_err());
+        assert!(store.add_blocklist_at("nodot", 100).is_err());
+
+        assert_eq!(
+            store.blocklist_domains().expect("blocklist"),
+            vec!["*game".to_string()]
+        );
+        assert_eq!(
+            store.whitelist_domains().expect("whitelist"),
+            vec!["*google.com".to_string()]
+        );
+
+        store
+            .remove_blocklist_domain_at("*GAME", 200)
+            .expect("remove wildcard by domain");
+        assert!(store.blocklist_domains().expect("blocklist empty").is_empty());
+
+        // Convenience default-timestamp helpers order sequentially within the same ms.
+        store.add_blocklist("fast.example").expect("default add");
+        store
+            .remove_blocklist_domain("fast.example")
+            .expect("default remove");
+        assert!(store.blocklist_domains().expect("fast removed").is_empty());
     }
 }

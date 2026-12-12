@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { normalizeDomain } from "../ipc";
+import { isValidStoredDomain, normalizeDomain } from "../ipc";
 
 describe("normalizeDomain (extension)", () => {
   it("normalizes browser site input without desktop service", () => {
@@ -13,9 +13,17 @@ describe("normalizeDomain (extension)", () => {
     expect(normalizeDomain("example.com:8080")).toBe("example.com");
   });
 
-  it("accepts supported wildcard input and rejects invalid values", () => {
+  it("enforces the four-character wildcard floor and keeps *google.com as wildcard", () => {
     expect(normalizeDomain("*game")).toBe("*game");
+    expect(normalizeDomain("*google.com")).toBe("*google.com");
+    expect(normalizeDomain("*e")).toBeNull();
+    expect(normalizeDomain("*abc")).toBeNull();
     expect(normalizeDomain("not a site")).toBeNull();
     expect(normalizeDomain("*game*")).toBeNull();
+
+    expect(isValidStoredDomain("*game")).toBe(true);
+    expect(isValidStoredDomain("*google.com")).toBe(true);
+    expect(isValidStoredDomain("*e")).toBe(false);
+    expect(isValidStoredDomain("*abc")).toBe(false);
   });
 });

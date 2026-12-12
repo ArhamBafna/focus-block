@@ -221,8 +221,7 @@ export default function Blocklists() {
           Sites blocked during every focus session.
         </p>
         <p style={{ margin: "6px 0 0", fontSize: "11px", color: "var(--color-neutral-400)" }}>
-          These sites are saved with your sessions. Browser blocking currently uses the
-          extension's own list; syncing this list to Chrome is planned.
+          These sites are saved with your sessions and sync live with the Chrome extension.
         </p>
       </div>
 

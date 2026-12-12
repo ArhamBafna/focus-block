@@ -252,7 +252,7 @@ export function isValidStoredDomain(domain: unknown): boolean {
 
   if (str.startsWith("*")) {
     const matchText = str.slice(1);
-    return matchText.length > 0 && SAFE_DOMAIN_CHARS.test(matchText);
+    return matchText.length >= 4 && SAFE_DOMAIN_CHARS.test(matchText);
   }
 
   return str.includes(".") && SAFE_DOMAIN_CHARS.test(str);
@@ -1894,14 +1894,14 @@ async function dispatchServiceRequest(request: Record<string, unknown>): Promise
 function ipcRequestFor(action: PendingSyncAction): Record<string, unknown> {
   switch (action.type) {
     case "add_blocklist":
-      return { cmd: "AddBlocklist", data: { domain: action.domain } };
+      return { cmd: "AddBlocklist", data: { domain: action.domain, client_ts: action.timestamp } };
     case "remove_blocklist":
       // Browser mutations carry the domain string, never a database id.
-      return { cmd: "RemoveBlocklistDomain", data: { domain: action.domain } };
+      return { cmd: "RemoveBlocklistDomain", data: { domain: action.domain, client_ts: action.timestamp } };
     case "add_whitelist":
-      return { cmd: "AddWhitelist", data: { domain: action.domain } };
+      return { cmd: "AddWhitelist", data: { domain: action.domain, client_ts: action.timestamp } };
     case "remove_whitelist":
-      return { cmd: "RemoveWhitelistDomain", data: { domain: action.domain } };
+      return { cmd: "RemoveWhitelistDomain", data: { domain: action.domain, client_ts: action.timestamp } };
   }
 }
 

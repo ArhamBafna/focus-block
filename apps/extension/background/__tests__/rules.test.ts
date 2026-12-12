@@ -22,6 +22,7 @@ describe("isValidStoredDomain", () => {
   it.each([
     ["youtube.com", true],
     ["*game", true],
+    ["*google.com", true],
     ["*mail.google", true],
     ["sub.deep.example.co", true],
     ["*foo(bar", false],
@@ -32,6 +33,8 @@ describe("isValidStoredDomain", () => {
     ["dollar$.com", false],
     ["*wild*double", false],
     ["*", false],
+    ["*e", false],
+    ["*abc", false],
     ["nodot", false],
     ["", false],
     [42, false],

@@ -86,28 +86,48 @@ describe("two-way site list sync", () => {
     expect(typeof pending[0].timestamp).toBe("number");
   });
 
-  it("replays queued edits in timestamp order and clears acknowledged ones", async () => {
+  it("replays queued edits in timestamp order with client_ts and clears acknowledged ones", async () => {
     const earlier = Date.now() - 2000;
     rawSet("pending_sync_actions", [
+      { id: "c", type: "remove_blocklist", domain: "reddit.com", timestamp: earlier + 2 },
       { id: "b", type: "add_whitelist", domain: "mail.example", timestamp: earlier + 1 },
+      { id: "d", type: "remove_whitelist", domain: "docs.example", timestamp: earlier + 3 },
       { id: "a", type: "add_blocklist", domain: "youtube.com", timestamp: earlier },
     ]);
 
     const flushing = sw.flushPendingSyncActions();
     await vi.waitFor(() => expect(serviceRequests()).toHaveLength(1));
-    expect(serviceRequests()[0]).toMatchObject({
+    expect(serviceRequests()[0]).toEqual({
       cmd: "AddBlocklist",
-      data: { domain: "youtube.com" },
+      data: { domain: "youtube.com", client_ts: earlier },
     });
 
     // Only the first request is answered; the second is sent next.
     replyOk();
     await vi.waitFor(() => expect(serviceRequests()).toHaveLength(2));
-    expect(serviceRequests()[1]).toMatchObject({
+    expect(serviceRequests()[1]).toEqual({
       cmd: "AddWhitelist",
-      data: { domain: "mail.example" },
+      data: { domain: "mail.example", client_ts: earlier + 1 },
     });
-    expect(queue().map((action) => action.domain)).toEqual(["mail.example"]);
+    expect(queue().map((action) => action.domain)).toEqual([
+      "reddit.com",
+      "mail.example",
+      "docs.example",
+    ]);
+
+    replyOk();
+    await vi.waitFor(() => expect(serviceRequests()).toHaveLength(3));
+    expect(serviceRequests()[2]).toEqual({
+      cmd: "RemoveBlocklistDomain",
+      data: { domain: "reddit.com", client_ts: earlier + 2 },
+    });
+
+    replyOk();
+    await vi.waitFor(() => expect(serviceRequests()).toHaveLength(4));
+    expect(serviceRequests()[3]).toEqual({
+      cmd: "RemoveWhitelistDomain",
+      data: { domain: "docs.example", client_ts: earlier + 3 },
+    });
 
     replyOk();
     await flushing;
@@ -208,9 +228,9 @@ describe("two-way site list sync", () => {
 
     // The drain loop must automatically pick up and dispatch the second request
     await vi.waitFor(() => expect(serviceRequests()).toHaveLength(2));
-    expect(serviceRequests()[1]).toMatchObject({
+    expect(serviceRequests()[1]).toEqual({
       cmd: "AddBlocklist",
-      data: { domain: "second.example" },
+      data: { domain: "second.example", client_ts: expect.any(Number) },
     });
 
     // Reply to second request

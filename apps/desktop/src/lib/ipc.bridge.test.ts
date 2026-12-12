@@ -122,3 +122,36 @@ describe("malformed bridge response", () => {
     await expect(getStatusSafe()).resolves.toMatchObject({ ok: false, kind: "unavailable" });
   });
 });
+
+describe("site list mutation timestamps", () => {
+  it("sends a positive client_ts on blocklist and whitelist mutations", async () => {
+    invokeMock.mockResolvedValue({ status: "Ok", data: 1 });
+
+    await mod.addBlocklist("*game");
+    await mod.removeBlocklist(1);
+    await mod.removeBlocklistDomain("*game");
+    await mod.addWhitelist("*google.com");
+    await mod.removeWhitelist(2);
+    await mod.removeWhitelistDomain("*google.com");
+
+    expect(invokeMock).toHaveBeenCalledTimes(6);
+    const expected = [
+      ["AddBlocklist", { domain: "*game" }],
+      ["RemoveBlocklist", { id: 1 }],
+      ["RemoveBlocklistDomain", { domain: "*game" }],
+      ["AddWhitelist", { domain: "*google.com" }],
+      ["RemoveWhitelist", { id: 2 }],
+      ["RemoveWhitelistDomain", { domain: "*google.com" }],
+    ] as const;
+
+    expected.forEach(([cmd, fields], index) => {
+      const call = invokeMock.mock.calls[index];
+      expect(call[0]).toBe("ipc_request");
+      const req = (call[1] as { request: { cmd: string; data: Record<string, unknown> } }).request;
+      expect(req.cmd).toBe(cmd);
+      expect(req.data).toMatchObject(fields);
+      expect(typeof req.data.client_ts).toBe("number");
+      expect(req.data.client_ts as number).toBeGreaterThan(0);
+    });
+  });
+});

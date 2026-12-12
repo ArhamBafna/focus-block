@@ -60,6 +60,7 @@ pub struct SessionManager {
     pending_stop_challenge: Option<PendingStopChallenge>,
     pending_temp_allow: Option<PendingTempAllowAttempt>,
     clock: Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>,
+    last_fallback_ts: i64,
 }
 
 /// The real, machine-wide state this service owns. Tests must never reach it:
@@ -74,6 +75,21 @@ pub fn default_db_path() -> PathBuf {
 impl SessionManager {
     fn now_utc(&self) -> DateTime<Utc> {
         (self.clock)()
+    }
+
+    /// Resolve a site-list mutation timestamp: positive client timestamps are
+    /// honored directly; `<= 0` (legacy/unordered callers) falls back to the
+    /// service clock in millis, bumped monotonically within the same ms.
+    fn resolve_client_ts(&mut self, client_ts: i64) -> i64 {
+        if client_ts > 0 {
+            return client_ts;
+        }
+        let ts = self
+            .now_utc()
+            .timestamp_millis()
+            .max(self.last_fallback_ts + 1);
+        self.last_fallback_ts = ts;
+        ts
     }
 
     fn persist_suppressions(&self) {
@@ -131,6 +147,7 @@ impl SessionManager {
             pending_stop_challenge: None,
             pending_temp_allow: None,
             clock,
+            last_fallback_ts: 0,
         };
 
         match active_session {
@@ -233,26 +250,33 @@ impl SessionManager {
                     data: ResponseData::Domains(domains),
                 })
                 .unwrap_or_else(store_error),
-            IpcRequest::AddBlocklist { domain } => match self.store.add_blocklist(&domain) {
-                Ok(id) => match self.sync_active_site_lists() {
-                    Ok(()) => IpcResponse::Ok {
-                        data: ResponseData::Id(id),
+            IpcRequest::AddBlocklist { domain, client_ts } => {
+                let ts = self.resolve_client_ts(client_ts);
+                match self.store.add_blocklist_at(&domain, ts) {
+                    Ok(id) => match self.sync_active_site_lists() {
+                        Ok(()) => IpcResponse::Ok {
+                            data: ResponseData::Id(id),
+                        },
+                        Err(message) => IpcResponse::Err { message },
                     },
-                    Err(message) => IpcResponse::Err { message },
-                },
-                Err(error) => store_error(error),
-            },
-            IpcRequest::RemoveBlocklist { id } => match self.store.remove_blocklist(id) {
-                Ok(()) => match self.sync_active_site_lists() {
-                    Ok(()) => IpcResponse::Ok {
-                        data: ResponseData::Unit(()),
+                    Err(error) => store_error(error),
+                }
+            }
+            IpcRequest::RemoveBlocklist { id, client_ts } => {
+                let ts = self.resolve_client_ts(client_ts);
+                match self.store.remove_blocklist_at(id, ts) {
+                    Ok(()) => match self.sync_active_site_lists() {
+                        Ok(()) => IpcResponse::Ok {
+                            data: ResponseData::Unit(()),
+                        },
+                        Err(message) => IpcResponse::Err { message },
                     },
-                    Err(message) => IpcResponse::Err { message },
-                },
-                Err(error) => store_error(error),
-            },
-            IpcRequest::RemoveBlocklistDomain { domain } => {
-                match self.store.remove_blocklist_domain(&domain) {
+                    Err(error) => store_error(error),
+                }
+            }
+            IpcRequest::RemoveBlocklistDomain { domain, client_ts } => {
+                let ts = self.resolve_client_ts(client_ts);
+                match self.store.remove_blocklist_domain_at(&domain, ts) {
                     Ok(()) => match self.sync_active_site_lists() {
                         Ok(()) => IpcResponse::Ok {
                             data: ResponseData::Unit(()),
@@ -301,26 +325,33 @@ impl SessionManager {
                     data: ResponseData::Domains(domains),
                 })
                 .unwrap_or_else(store_error),
-            IpcRequest::AddWhitelist { domain } => match self.store.add_whitelist(&domain) {
-                Ok(id) => match self.sync_active_site_lists() {
-                    Ok(()) => IpcResponse::Ok {
-                        data: ResponseData::Id(id),
+            IpcRequest::AddWhitelist { domain, client_ts } => {
+                let ts = self.resolve_client_ts(client_ts);
+                match self.store.add_whitelist_at(&domain, ts) {
+                    Ok(id) => match self.sync_active_site_lists() {
+                        Ok(()) => IpcResponse::Ok {
+                            data: ResponseData::Id(id),
+                        },
+                        Err(message) => IpcResponse::Err { message },
                     },
-                    Err(message) => IpcResponse::Err { message },
-                },
-                Err(error) => store_error(error),
-            },
-            IpcRequest::RemoveWhitelist { id } => match self.store.remove_whitelist(id) {
-                Ok(()) => match self.sync_active_site_lists() {
-                    Ok(()) => IpcResponse::Ok {
-                        data: ResponseData::Unit(()),
+                    Err(error) => store_error(error),
+                }
+            }
+            IpcRequest::RemoveWhitelist { id, client_ts } => {
+                let ts = self.resolve_client_ts(client_ts);
+                match self.store.remove_whitelist_at(id, ts) {
+                    Ok(()) => match self.sync_active_site_lists() {
+                        Ok(()) => IpcResponse::Ok {
+                            data: ResponseData::Unit(()),
+                        },
+                        Err(message) => IpcResponse::Err { message },
                     },
-                    Err(message) => IpcResponse::Err { message },
-                },
-                Err(error) => store_error(error),
-            },
-            IpcRequest::RemoveWhitelistDomain { domain } => {
-                match self.store.remove_whitelist_domain(&domain) {
+                    Err(error) => store_error(error),
+                }
+            }
+            IpcRequest::RemoveWhitelistDomain { domain, client_ts } => {
+                let ts = self.resolve_client_ts(client_ts);
+                match self.store.remove_whitelist_domain_at(&domain, ts) {
                     Ok(()) => match self.sync_active_site_lists() {
                         Ok(()) => IpcResponse::Ok {
                             data: ResponseData::Unit(()),
@@ -1893,6 +1924,7 @@ mod tests {
 
         let blocklist_id = match manager.handle_request(IpcRequest::AddBlocklist {
             domain: "youtube.com".into(),
+            client_ts: 0,
         }) {
             IpcResponse::Ok {
                 data: ResponseData::Id(id),
@@ -1902,6 +1934,7 @@ mod tests {
         assert!(matches!(
             manager.handle_request(IpcRequest::AddWhitelist {
                 domain: "mail.example".into(),
+                client_ts: 0,
             }),
             IpcResponse::Ok { .. }
         ));
@@ -1911,6 +1944,7 @@ mod tests {
         assert!(matches!(
             manager.handle_request(IpcRequest::RemoveBlocklistDomain {
                 domain: "https://www.YOUTUBE.com/watch?v=1".into(),
+                client_ts: 0,
             }),
             IpcResponse::Ok {
                 data: ResponseData::Unit(())
@@ -1919,6 +1953,7 @@ mod tests {
         assert!(matches!(
             manager.handle_request(IpcRequest::RemoveWhitelistDomain {
                 domain: "mail.example".into(),
+                client_ts: 0,
             }),
             IpcResponse::Ok {
                 data: ResponseData::Unit(())
@@ -1932,6 +1967,7 @@ mod tests {
         // A duplicate add after removal is still a single row, not an error.
         let again = match manager.handle_request(IpcRequest::AddBlocklist {
             domain: "youtube.com".into(),
+            client_ts: 0,
         }) {
             IpcResponse::Ok {
                 data: ResponseData::Id(id),
@@ -1939,6 +1975,79 @@ mod tests {
             other => panic!("re-add failed: {other:?}"),
         };
         assert_ne!(again, blocklist_id, "the removed row's id must not be reused");
+        let (blocklist, _) = domain_lists(&mut manager);
+        assert_eq!(blocklist, vec!["youtube.com".to_string()]);
+    }
+
+    #[test]
+    fn stale_site_list_ipc_mutations_are_noops_and_newer_ones_apply() {
+        let db = TempDb::new();
+        let store = db.open();
+        let (fake, _log) = FakeEnforcer::new(EnforcementMode::KernelEvents);
+        let now = Utc::now();
+        let now_cell = std::sync::Arc::new(std::sync::Mutex::new(now));
+        let reader = now_cell.clone();
+        let mut manager = SessionManager::with_enforcement_and_clock(
+            store,
+            Box::new(fake),
+            std::sync::Arc::new(move || *reader.lock().unwrap()),
+        )
+        .expect("manager");
+
+        let base_ts = now.timestamp_millis();
+
+        // Add at base_ts + 2000; stale remove at base_ts + 1000 is an Ok no-op.
+        assert!(matches!(
+            manager.handle_request(IpcRequest::AddBlocklist {
+                domain: "youtube.com".into(),
+                client_ts: base_ts + 2000,
+            }),
+            IpcResponse::Ok { .. }
+        ));
+        assert!(matches!(
+            manager.handle_request(IpcRequest::RemoveBlocklistDomain {
+                domain: "youtube.com".into(),
+                client_ts: base_ts + 1000,
+            }),
+            IpcResponse::Ok { .. }
+        ));
+        // Legacy caller (client_ts = 0) gets base_ts, which is older than base_ts + 2000.
+        assert!(matches!(
+            manager.handle_request(IpcRequest::RemoveBlocklistDomain {
+                domain: "youtube.com".into(),
+                client_ts: 0,
+            }),
+            IpcResponse::Ok { .. }
+        ));
+        let (blocklist, _) = domain_lists(&mut manager);
+        assert_eq!(blocklist, vec!["youtube.com".to_string()]);
+
+        // Newer remove at base_ts + 3000 deletes it; stale add at base_ts + 2500 is a no-op.
+        assert!(matches!(
+            manager.handle_request(IpcRequest::RemoveBlocklistDomain {
+                domain: "youtube.com".into(),
+                client_ts: base_ts + 3000,
+            }),
+            IpcResponse::Ok { .. }
+        ));
+        assert!(matches!(
+            manager.handle_request(IpcRequest::AddBlocklist {
+                domain: "youtube.com".into(),
+                client_ts: base_ts + 2500,
+            }),
+            IpcResponse::Ok { .. }
+        ));
+        let (blocklist, _) = domain_lists(&mut manager);
+        assert!(blocklist.is_empty(), "stale add must not resurrect removed domain");
+
+        // Newer add at base_ts + 4000 applies cleanly.
+        assert!(matches!(
+            manager.handle_request(IpcRequest::AddBlocklist {
+                domain: "youtube.com".into(),
+                client_ts: base_ts + 4000,
+            }),
+            IpcResponse::Ok { .. }
+        ));
         let (blocklist, _) = domain_lists(&mut manager);
         assert_eq!(blocklist, vec!["youtube.com".to_string()]);
     }
@@ -1956,13 +2065,19 @@ mod tests {
         for request in [
             IpcRequest::RemoveBlocklistDomain {
                 domain: "youtube.com".into(),
+                client_ts: 0,
             },
-            IpcRequest::RemoveBlocklist { id: seeded },
+            IpcRequest::RemoveBlocklist {
+                id: seeded,
+                client_ts: 0,
+            },
             IpcRequest::AddWhitelist {
                 domain: "social.example".into(),
+                client_ts: 0,
             },
             IpcRequest::RemoveWhitelistDomain {
                 domain: "mail.example".into(),
+                client_ts: 0,
             },
         ] {
             match manager.handle_request(request.clone()) {

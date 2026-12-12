@@ -243,9 +243,19 @@ export function validateSchedule(
   return { days, endsOn };
 }
 
+const SAFE_WILDCARD_CHARS = /^[a-z0-9.-]+$/;
+
 export function normalizeDomain(input: string): string | null {
   let str = input.trim().toLowerCase();
   if (!str) return null;
+
+  if (str.startsWith("*")) {
+    const matchText = str.slice(1).trim();
+    if (matchText.length < 4 || !SAFE_WILDCARD_CHARS.test(matchText)) {
+      return null;
+    }
+    return `*${matchText}`;
+  }
 
   if (str.startsWith("http://")) {
     str = str.slice(7);
@@ -818,11 +828,15 @@ export const ipc = {
   addBlocklist: (domain: string) => {
     const norm = normalizeDomain(domain);
     if (!norm) return Promise.reject(new Error("Invalid domain format"));
-    return request<number>("AddBlocklist", { domain: norm }).then(unwrap);
+    return request<number>("AddBlocklist", { domain: norm, client_ts: Date.now() }).then(unwrap);
   },
-  removeBlocklist: (id: number) => request<null>("RemoveBlocklist", { id }).then(unwrap),
+  removeBlocklist: (id: number) =>
+    request<null>("RemoveBlocklist", { id, client_ts: Date.now() }).then(unwrap),
   removeBlocklistDomain: (domain: string) =>
-    request<null>("RemoveBlocklistDomain", { domain: normalizeDomain(domain) ?? domain }).then(unwrap),
+    request<null>("RemoveBlocklistDomain", {
+      domain: normalizeDomain(domain) ?? domain,
+      client_ts: Date.now(),
+    }).then(unwrap),
 
   listAppBlockTargets: async () => (await request<AppBlockTargetList>("ListAppBlockTargets").then(unwrap)),
   addAppBlockTarget: (target: AppBlockTarget) => request<number>("AddAppBlockTarget", { target }).then(unwrap),
@@ -832,11 +846,15 @@ export const ipc = {
   addWhitelist: (domain: string) => {
     const norm = normalizeDomain(domain);
     if (!norm) return Promise.reject(new Error("Invalid domain format"));
-    return request<number>("AddWhitelist", { domain: norm }).then(unwrap);
+    return request<number>("AddWhitelist", { domain: norm, client_ts: Date.now() }).then(unwrap);
   },
-  removeWhitelist: (id: number) => request<null>("RemoveWhitelist", { id }).then(unwrap),
+  removeWhitelist: (id: number) =>
+    request<null>("RemoveWhitelist", { id, client_ts: Date.now() }).then(unwrap),
   removeWhitelistDomain: (domain: string) =>
-    request<null>("RemoveWhitelistDomain", { domain: normalizeDomain(domain) ?? domain }).then(unwrap),
+    request<null>("RemoveWhitelistDomain", {
+      domain: normalizeDomain(domain) ?? domain,
+      client_ts: Date.now(),
+    }).then(unwrap),
 
   listPresets: () => request<Preset[]>("ListPresets").then(unwrap),
   createPreset: (name: string, mode: SessionMode, duration_minutes: number, blocklist: string[], whitelist: string[]) => {

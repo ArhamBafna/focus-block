@@ -2,13 +2,22 @@ pub const SCHEMA: &str = r"
 CREATE TABLE IF NOT EXISTS blocklist_domains (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     domain TEXT NOT NULL UNIQUE,
+    updated_at INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS whitelist_domains (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     domain TEXT NOT NULL UNIQUE,
+    updated_at INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS domain_tombstones (
+    list TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    deleted_at INTEGER NOT NULL,
+    PRIMARY KEY (list, domain)
 );
 
 CREATE TABLE IF NOT EXISTS presets (

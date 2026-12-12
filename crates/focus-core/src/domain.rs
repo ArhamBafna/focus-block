@@ -33,13 +33,14 @@ pub fn normalize_domain(input: &str) -> Option<String> {
     Some(domain)
 }
 
-/// Normalize a domain or leading-`*` wildcard for temporary-allow inputs.
+/// Normalize a domain or leading-`*` wildcard for blocklist, allowlist,
+/// and temporary-allow inputs.
 /// Matches the extension's `normalizeDomainInput` contract.
 pub fn normalize_domain_or_wildcard(input: &str) -> Option<String> {
     let trimmed = input.trim().to_ascii_lowercase();
     if let Some(rest) = trimmed.strip_prefix('*') {
         let match_text = rest.trim();
-        if match_text.is_empty()
+        if match_text.len() < 4
             || !match_text
                 .bytes()
                 .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-'))
@@ -117,10 +118,16 @@ mod tests {
             Some("*game".into())
         );
         assert_eq!(
+            normalize_domain_or_wildcard("*google.com"),
+            Some("*google.com".into())
+        );
+        assert_eq!(
             normalize_domain_or_wildcard("https://www.YouTube.com/watch?v=1"),
             Some("youtube.com".into())
         );
         assert_eq!(normalize_domain_or_wildcard("*"), None);
+        assert_eq!(normalize_domain_or_wildcard("*e"), None);
+        assert_eq!(normalize_domain_or_wildcard("*abc"), None);
         assert_eq!(normalize_domain_or_wildcard("*bad space"), None);
     }
 }

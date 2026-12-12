@@ -121,7 +121,7 @@ export function isValidStoredDomain(domain: unknown): boolean {
 
   if (str.startsWith("*")) {
     const matchText = str.slice(1);
-    return matchText.length > 0 && SAFE_DOMAIN_CHARS.test(matchText);
+    return matchText.length >= 4 && SAFE_DOMAIN_CHARS.test(matchText);
   }
 
   return str.includes(".") && SAFE_DOMAIN_CHARS.test(str);

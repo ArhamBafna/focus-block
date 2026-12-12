@@ -183,14 +183,20 @@ define_ipc_request! {
         ListBlocklist,
         AddBlocklist {
             domain: String,
+            #[serde(default)]
+            client_ts: i64,
         },
         RemoveBlocklist {
             id: i64,
+            #[serde(default)]
+            client_ts: i64,
         },
         /// Domain-keyed removal used by browser mutations, which never know the
         /// authoritative database id.
         RemoveBlocklistDomain {
             domain: String,
+            #[serde(default)]
+            client_ts: i64,
         },
         ListAppBlockTargets,
         AddAppBlockTarget {
@@ -202,14 +208,20 @@ define_ipc_request! {
         ListWhitelist,
         AddWhitelist {
             domain: String,
+            #[serde(default)]
+            client_ts: i64,
         },
         RemoveWhitelist {
             id: i64,
+            #[serde(default)]
+            client_ts: i64,
         },
         /// Domain-keyed removal used by browser mutations, which never know the
         /// authoritative database id.
         RemoveWhitelistDomain {
             domain: String,
+            #[serde(default)]
+            client_ts: i64,
         },
         ListPresets,
         CreatePreset {
@@ -783,33 +795,110 @@ mod tests {
     fn domain_deletion_requests_serialize_with_the_domain_in_data() {
         let blocklist = IpcRequest::RemoveBlocklistDomain {
             domain: "youtube.com".into(),
+            client_ts: 1_700_000_000_000,
         };
         let blocklist_json = serde_json::to_value(&blocklist).expect("serialize blocklist removal");
         assert_eq!(
             blocklist_json,
             serde_json::json!({
                 "cmd": "RemoveBlocklistDomain",
-                "data": { "domain": "youtube.com" }
+                "data": { "domain": "youtube.com", "client_ts": 1_700_000_000_000_i64 }
             })
         );
         let blocklist_roundtrip: IpcRequest =
             serde_json::from_value(blocklist_json).expect("deserialize blocklist removal");
         assert!(matches!(
             blocklist_roundtrip,
-            IpcRequest::RemoveBlocklistDomain { domain } if domain == "youtube.com"
+            IpcRequest::RemoveBlocklistDomain { domain, client_ts }
+                if domain == "youtube.com" && client_ts == 1_700_000_000_000
         ));
 
         let whitelist = IpcRequest::RemoveWhitelistDomain {
             domain: "mail.example".into(),
+            client_ts: 1_700_000_000_123,
         };
         let whitelist_json = serde_json::to_value(&whitelist).expect("serialize whitelist removal");
         assert_eq!(
             whitelist_json,
             serde_json::json!({
                 "cmd": "RemoveWhitelistDomain",
-                "data": { "domain": "mail.example" }
+                "data": { "domain": "mail.example", "client_ts": 1_700_000_000_123_i64 }
             })
         );
+    }
+
+    #[test]
+    fn site_list_mutations_round_trip_client_ts_and_default_to_zero_when_omitted() {
+        let cases = [
+            (
+                IpcRequest::AddBlocklist {
+                    domain: "youtube.com".into(),
+                    client_ts: 1001,
+                },
+                serde_json::json!({"cmd":"AddBlocklist","data":{"domain":"youtube.com","client_ts":1001}}),
+            ),
+            (
+                IpcRequest::RemoveBlocklist {
+                    id: 7,
+                    client_ts: 1002,
+                },
+                serde_json::json!({"cmd":"RemoveBlocklist","data":{"id":7,"client_ts":1002}}),
+            ),
+            (
+                IpcRequest::RemoveBlocklistDomain {
+                    domain: "youtube.com".into(),
+                    client_ts: 1003,
+                },
+                serde_json::json!({"cmd":"RemoveBlocklistDomain","data":{"domain":"youtube.com","client_ts":1003}}),
+            ),
+            (
+                IpcRequest::AddWhitelist {
+                    domain: "mail.example".into(),
+                    client_ts: 1004,
+                },
+                serde_json::json!({"cmd":"AddWhitelist","data":{"domain":"mail.example","client_ts":1004}}),
+            ),
+            (
+                IpcRequest::RemoveWhitelist {
+                    id: 9,
+                    client_ts: 1005,
+                },
+                serde_json::json!({"cmd":"RemoveWhitelist","data":{"id":9,"client_ts":1005}}),
+            ),
+            (
+                IpcRequest::RemoveWhitelistDomain {
+                    domain: "mail.example".into(),
+                    client_ts: 1006,
+                },
+                serde_json::json!({"cmd":"RemoveWhitelistDomain","data":{"domain":"mail.example","client_ts":1006}}),
+            ),
+        ];
+        for (req, expected_json) in cases {
+            let val = serde_json::to_value(&req).expect("serialize");
+            assert_eq!(val, expected_json);
+        }
+
+        // Legacy fixtures without client_ts still parse and default client_ts to 0.
+        for (raw, expected_ts) in [
+            (r#"{"cmd":"AddBlocklist","data":{"domain":"a.com"}}"#, 0_i64),
+            (r#"{"cmd":"RemoveBlocklist","data":{"id":1}}"#, 0_i64),
+            (r#"{"cmd":"RemoveBlocklistDomain","data":{"domain":"a.com"}}"#, 0_i64),
+            (r#"{"cmd":"AddWhitelist","data":{"domain":"b.com"}}"#, 0_i64),
+            (r#"{"cmd":"RemoveWhitelist","data":{"id":2}}"#, 0_i64),
+            (r#"{"cmd":"RemoveWhitelistDomain","data":{"domain":"b.com"}}"#, 0_i64),
+        ] {
+            let decoded: IpcRequest = serde_json::from_str(raw).expect("decode legacy");
+            let actual_ts = match decoded {
+                IpcRequest::AddBlocklist { client_ts, .. }
+                | IpcRequest::RemoveBlocklist { client_ts, .. }
+                | IpcRequest::RemoveBlocklistDomain { client_ts, .. }
+                | IpcRequest::AddWhitelist { client_ts, .. }
+                | IpcRequest::RemoveWhitelist { client_ts, .. }
+                | IpcRequest::RemoveWhitelistDomain { client_ts, .. } => client_ts,
+                other => panic!("unexpected variant: {other:?}"),
+            };
+            assert_eq!(actual_ts, expected_ts);
+        }
     }
 
     #[test]

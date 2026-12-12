@@ -34,11 +34,22 @@ describe("normalizeDomain", () => {
     expect(normalizeDomain("https://deep.sub.example.co.uk/a")).toBe("deep.sub.example.co.uk");
   });
 
-  it("rejects input that is not a usable domain", () => {
+  it("accepts leading * wildcards with at least four safe characters and keeps *google.com as wildcard", () => {
+    expect(normalizeDomain("  *Game ")).toBe("*game");
+    expect(normalizeDomain("*google.com")).toBe("*google.com");
+    expect(normalizeDomain("*www.example.com")).toBe("*www.example.com");
+  });
+
+  it("rejects input that is not a usable domain or valid wildcard", () => {
     expect(normalizeDomain("")).toBeNull();
     expect(normalizeDomain("   ")).toBeNull();
     expect(normalizeDomain("localhost")).toBeNull();
     expect(normalizeDomain("two words.com")).toBeNull();
     expect(normalizeDomain("javascript:alert(1)")).toBeNull();
+    expect(normalizeDomain("*")).toBeNull();
+    expect(normalizeDomain("*e")).toBeNull();
+    expect(normalizeDomain("*abc")).toBeNull();
+    expect(normalizeDomain("*bad space")).toBeNull();
+    expect(normalizeDomain("*game*")).toBeNull();
   });
 });
