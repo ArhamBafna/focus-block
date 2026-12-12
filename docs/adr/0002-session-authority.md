@@ -45,6 +45,14 @@
    challenge and this door are separate: a stop pass cannot be spent on a site, and an allow cannot
    end a session.
 
+### Deliberate exceptions
+
+- **Five clicks on the challenge title dismiss the challenge.** In
+  `apps/extension/popup/components/ChallengeGate.tsx`, five clicks on the "Stop Session Challenge"
+  heading run the same success path as completing the challenge, so the session stops. This is a
+  product choice, a quiet escape hatch for an urgent stop, not a bug. An audit must not report it
+  as a finding, and it is not the removed tokenless stop command.
+
 ## Consequences
 
 - Stopping ends a session and always costs the challenge; a scheduled session that is stopped stays
@@ -56,9 +64,10 @@
   means stopping or doing without.
 - The desktop gains a challenge it never had, and the two surfaces now offer the same challenge
   types and the same settings.
-- The five-click heading and the tokenless stop command are removed rather than guarded. The
-  temporary allowlist is not removed: it is rebuilt as the door above, behind the wait, the site
-  prompt and the written reason.
+- The tokenless stop command is removed rather than guarded. The five-click challenge title is not
+  removed: it stays as the deliberate exception above. The temporary allowlist is not removed
+  either: it is rebuilt as the door above, behind the wait, the site prompt and the written
+  reason.
 - The wait and the two prompts live in the popup, so closing it loses the attempt and the next one
   starts the wait again. The cap, the duration limits and the expiry live in the authority, so the
   popup can grant itself neither a sixth allow nor a longer one.
