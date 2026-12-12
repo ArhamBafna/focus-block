@@ -20,13 +20,13 @@ import { ipc, BlockedAppEvent } from "./lib/ipc";
 import "./App.css";
 
 const navItems = [
-  { path: "/", label: "Focus", icon: <Timer size={18} /> },
-  { path: "/blocklists", label: "Block", icon: <Shield size={18} /> },
-  { path: "/allowlist", label: "Allowlist", icon: <ListChecks size={18} /> },
-  { path: "/schedule", label: "Schedule", icon: <CalendarDots size={18} /> },
-  { path: "/presets", label: "Presets", icon: <ListPlus size={18} /> },
-  { path: "/history", label: "History", icon: <ClockCounterClockwise size={18} /> },
-  { path: "/settings", label: "Settings", icon: <Gear size={18} /> },
+  { path: "/", label: "Focus", icon: <Timer size={18} weight="bold" /> },
+  { path: "/blocklists", label: "Block", icon: <Shield size={18} weight="bold" /> },
+  { path: "/allowlist", label: "Allowlist", icon: <ListChecks size={18} weight="bold" /> },
+  { path: "/schedule", label: "Schedule", icon: <CalendarDots size={18} weight="bold" /> },
+  { path: "/presets", label: "Presets", icon: <ListPlus size={18} weight="bold" /> },
+  { path: "/history", label: "History", icon: <ClockCounterClockwise size={18} weight="bold" /> },
+  { path: "/settings", label: "Settings", icon: <Gear size={18} weight="bold" /> },
 ];
 
 function Topbar() {
@@ -56,7 +56,7 @@ function Topbar() {
           style={{
             width: "22px",
             height: "22px",
-            borderRadius: "6px",
+            borderRadius: "var(--radius-control)",
             background: "var(--color-dawn)",
             display: "flex",
             alignItems: "center",
@@ -64,7 +64,7 @@ function Topbar() {
             flexShrink: 0,
           }}
         >
-          <Shield size={13} weight="fill" color="var(--color-vast)" />
+          <Shield size={13} weight="bold" color="var(--color-vast)" />
         </div>
         <span
           style={{
@@ -99,7 +99,7 @@ function Topbar() {
                 justifyContent: "center",
                 gap: "2px",
                 padding: "4px 8px",
-                borderRadius: "8px",
+                borderRadius: "var(--radius-control)",
                 fontSize: "10px",
                 fontWeight: isActive ? 600 : 400,
                 textDecoration: "none",

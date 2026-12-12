@@ -15,12 +15,12 @@ type Notice = { tone: "success" | "error"; text: string } | null;
 
 function appTargetDetails(target: AppBlockTarget) {
   if (target.kind === "executable") {
-    return { label: "Executable", value: target.path, icon: <File size={17} /> };
+    return { label: "Executable", value: target.path, icon: <File size={17} weight="bold" /> };
   }
   return {
     label: "Microsoft Store app",
     value: target.package_family_name,
-    icon: <WindowsLogo size={17} />,
+    icon: <WindowsLogo size={17} weight="bold" />,
   };
 }
 
@@ -195,17 +195,18 @@ export default function Blocklists() {
     background: "var(--color-surface)",
     color: "var(--color-vast)",
     border: "1px solid var(--color-lumen-dark)",
-    borderRadius: "9px",
+    borderRadius: "var(--radius-control)",
     cursor: "pointer",
   };
 
   return (
-    <div style={{ padding: "20px", maxWidth: "720px" }}>
+    <div style={{ padding: "var(--page-padding)", maxWidth: "var(--page-max-width)", margin: "0 auto" }}>
       {/* Header */}
       <div style={{ marginBottom: "16px" }}>
         <h1
           style={{
-            fontSize: "18px",
+            fontFamily: "var(--font-serif)",
+            fontSize: "24px",
             fontWeight: 700,
             color: "var(--color-vast)",
             margin: 0,
@@ -234,8 +235,8 @@ export default function Blocklists() {
             padding: "8px 12px",
             fontSize: "13px",
             fontFamily: "var(--font-sans)",
-            border: error ? "1.5px solid #e05c5c" : "1.5px solid var(--color-lumen-dark)",
-            borderRadius: "8px",
+            border: error ? "1.5px solid var(--color-error-border)" : "1.5px solid var(--color-lumen-dark)",
+            borderRadius: "var(--radius-control)",
             background: "var(--color-surface)",
             color: "var(--color-vast)",
             outline: "none",
@@ -246,6 +247,7 @@ export default function Blocklists() {
         />
         <button
           type="submit"
+          className="btn-primary"
           style={{
             display: "flex",
             alignItems: "center",
@@ -257,10 +259,9 @@ export default function Blocklists() {
             background: "var(--color-vast)",
             color: "var(--color-lumen)",
             border: "none",
-            borderRadius: "8px",
+            borderRadius: "var(--radius-control)",
             cursor: "pointer",
             whiteSpace: "nowrap",
-            transition: "opacity 0.15s",
           }}
           onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.opacity = "0.85")}
           onMouseLeave={(e) => ((e.currentTarget as HTMLElement).style.opacity = "1")}
@@ -285,11 +286,11 @@ export default function Blocklists() {
           style={{
             marginBottom: "12px",
             padding: "8px 12px",
-            background: "#fff0f0",
-            border: "1px solid #f8d0d0",
-            borderRadius: "8px",
+            background: "var(--color-error-bg)",
+            border: "1px solid var(--color-error-border)",
+            borderRadius: "var(--radius-control)",
             fontSize: "12px",
-            color: "var(--color-pulse)",
+            color: "var(--color-error-text)",
           }}
         >
           {error}
@@ -308,13 +309,15 @@ export default function Blocklists() {
               padding: "10px 12px",
               background: "var(--color-surface)",
               border: "1px solid var(--color-lumen-dark)",
-              borderRadius: "8px",
+              borderRadius: "var(--radius-card)",
             }}
           >
             <span style={{ fontSize: "13px", fontWeight: 500, color: "var(--color-vast)" }}>
               {d.domain}
             </span>
             <button
+              type="button"
+              className="btn-icon-danger"
               aria-label={`Remove ${d.domain}`}
               title={sessionActive ? "Cannot remove blocked sites while a focus session is active" : `Remove ${d.domain}`}
               disabled={sessionActive}
@@ -331,18 +334,14 @@ export default function Blocklists() {
                 background: "none",
                 border: "none",
                 cursor: sessionActive ? "not-allowed" : "pointer",
-                padding: "3px",
-                borderRadius: "5px",
-                color: "var(--color-neutral-400)",
+                padding: "4px",
+                borderRadius: "var(--radius-control)",
                 display: "flex",
                 alignItems: "center",
                 opacity: sessionActive ? 0.45 : 1,
-                transition: "color 0.15s",
               }}
-              onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.color = "#e05c5c")}
-              onMouseLeave={(e) => ((e.currentTarget as HTMLElement).style.color = "var(--color-neutral-400)")}
             >
-              <Trash size={14} />
+              <Trash size={14} weight="bold" />
             </button>
           </div>
         ))}
@@ -364,7 +363,7 @@ export default function Blocklists() {
       <section style={{ marginTop: "32px", paddingTop: "24px", borderTop: "1px solid var(--color-lumen-dark)" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "18px", gap: "16px", flexWrap: "wrap" }}>
           <div>
-            <h2 style={{ margin: 0, fontSize: "18px", fontWeight: 700, color: "var(--color-vast)", letterSpacing: "-0.2px" }}>
+            <h2 style={{ margin: 0, fontFamily: "var(--font-serif)", fontSize: "20px", fontWeight: 700, color: "var(--color-vast)", letterSpacing: "-0.2px" }}>
               Blocked Applications
             </h2>
             <p style={{ margin: "5px 0 0", fontSize: "13px", color: "var(--color-neutral-500)" }}>
@@ -373,6 +372,7 @@ export default function Blocklists() {
           </div>
           <button
             type="button"
+            className="btn-primary"
             onClick={() => setPickerOpen(true)}
             style={{
               display: "flex",
@@ -382,42 +382,33 @@ export default function Blocklists() {
               fontSize: "13px",
               fontWeight: 600,
               fontFamily: "var(--font-sans)",
-              background: "#1a1a1a",
-              color: "#f0d7ff",
-              border: "1px solid rgba(240, 215, 255, 0.35)",
-              borderRadius: "10px",
+              background: "var(--color-vast)",
+              color: "var(--color-dawn)",
+              border: "1px solid var(--color-border-strong)",
+              borderRadius: "var(--radius-pill)",
               cursor: "pointer",
-              boxShadow: "0 0 14px rgba(240, 215, 255, 0.15)",
-              transition: "all 0.2s ease",
-            }}
-            onMouseEnter={(e) => {
-              (e.currentTarget as HTMLElement).style.borderColor = "#f0d7ff";
-              (e.currentTarget as HTMLElement).style.boxShadow = "0 0 18px rgba(240, 215, 255, 0.35)";
-            }}
-            onMouseLeave={(e) => {
-              (e.currentTarget as HTMLElement).style.borderColor = "rgba(240, 215, 255, 0.35)";
-              (e.currentTarget as HTMLElement).style.boxShadow = "0 0 14px rgba(240, 215, 255, 0.15)";
+              boxShadow: "0 2px 10px rgba(26, 26, 26, 0.14)",
             }}
           >
-            <SquaresFour size={17} weight="bold" color="#f0d7ff" />
+            <SquaresFour size={17} weight="bold" color="var(--color-dawn)" />
             Add Apps
           </button>
         </div>
 
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "14px" }}>
           <button type="button" onClick={chooseExecutable} disabled={appActionLoading} style={appButtonStyle}>
-            <File size={16} /> Select .exe
+            <File size={16} weight="bold" /> Select .exe
           </button>
           <button type="button" onClick={openStorePicker} disabled={appActionLoading} style={appButtonStyle}>
-            <WindowsLogo size={16} /> Select Store app
+            <WindowsLogo size={16} weight="bold" /> Select Store app
           </button>
         </div>
 
         {storePickerOpen && (
-          <div style={{ display: "flex", gap: "8px", alignItems: "center", marginBottom: "14px", padding: "12px", background: "var(--color-neutral-50)", borderRadius: "10px" }}>
+          <div style={{ display: "flex", gap: "8px", alignItems: "center", marginBottom: "14px", padding: "12px", background: "var(--color-neutral-50)", borderRadius: "var(--radius-card)" }}>
             {storeAppsLoading ? (
               <span style={{ display: "flex", alignItems: "center", gap: "7px", color: "var(--color-neutral-500)", fontSize: "13px" }}>
-                <SpinnerGap size={16} className="animate-spin" /> Loading installed Store apps…
+                <SpinnerGap size={16} weight="bold" className="animate-spin" /> Loading installed Store apps…
               </span>
             ) : (
               <>
@@ -425,7 +416,7 @@ export default function Blocklists() {
                   value={selectedPackageFamily}
                   onChange={(event) => setSelectedPackageFamily(event.target.value)}
                   disabled={storeApps.length === 0 || appActionLoading}
-                  style={{ flex: 1, minWidth: "180px", padding: "9px 10px", border: "1px solid var(--color-lumen-dark)", borderRadius: "8px", background: "var(--color-surface)", fontFamily: "var(--font-sans)", fontSize: "13px" }}
+                  style={{ flex: 1, minWidth: "180px", padding: "9px 10px", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-control)", background: "var(--color-surface)", fontFamily: "var(--font-sans)", fontSize: "13px" }}
                 >
                   {storeApps.map((app) => (
                     <option key={app.packageFamilyName} value={app.packageFamilyName}>
@@ -442,28 +433,28 @@ export default function Blocklists() {
         )}
 
         {appNotice && (
-          <div style={{ marginBottom: "14px", padding: "10px 12px", borderRadius: "8px", fontSize: "13px", color: appNotice.tone === "error" ? "#b02020" : "var(--color-fathom)", background: appNotice.tone === "error" ? "#fff0f0" : "var(--color-accent-50)", border: `1px solid ${appNotice.tone === "error" ? "#f8d0d0" : "var(--color-accent-100)"}` }}>
+          <div style={{ marginBottom: "14px", padding: "10px 12px", borderRadius: "var(--radius-control)", fontSize: "13px", color: appNotice.tone === "error" ? "var(--color-error-text)" : "var(--color-success-text)", background: appNotice.tone === "error" ? "var(--color-error-bg)" : "var(--color-success-bg)", border: `1px solid ${appNotice.tone === "error" ? "var(--color-error-border)" : "var(--color-success-border)"}` }}>
             {appNotice.text}
           </div>
         )}
 
         {appsLoading ? (
           <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "24px 0", color: "var(--color-neutral-500)", fontSize: "14px" }}>
-            <SpinnerGap size={17} className="animate-spin" /> Loading app targets…
+            <SpinnerGap size={17} weight="bold" className="animate-spin" /> Loading app targets…
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
             {appTargets.map((entry) => {
               const details = appTargetDetails(entry.target);
               return (
-                <div key={entry.id} style={{ display: "flex", alignItems: "center", gap: "11px", padding: "12px 14px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "10px" }}>
+                <div key={entry.id} style={{ display: "flex", alignItems: "center", gap: "11px", padding: "12px 14px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-card)" }}>
                   <span style={{ color: "var(--color-fathom)", display: "flex" }}>{details.icon}</span>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontSize: "12px", color: "var(--color-neutral-500)", marginBottom: "2px" }}>{details.label}</div>
                     <div style={{ fontSize: "13px", fontWeight: 500, color: "var(--color-vast)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={details.value}>{details.value}</div>
                   </div>
-                  <button type="button" onClick={() => removeAppTarget(entry.id)} disabled={appActionLoading} aria-label={`Remove ${details.label}`} style={{ background: "none", border: "none", cursor: "pointer", padding: "4px", borderRadius: "6px", color: "var(--color-neutral-400)", display: "flex", alignItems: "center" }}>
-                    <Trash size={16} />
+                  <button type="button" className="btn-icon-danger" onClick={() => removeAppTarget(entry.id)} disabled={appActionLoading} aria-label={`Remove ${details.label}`} style={{ background: "none", border: "none", cursor: "pointer", padding: "4px", borderRadius: "var(--radius-control)", display: "flex", alignItems: "center" }}>
+                    <Trash size={16} weight="bold" />
                   </button>
                 </div>
               );

@@ -6,6 +6,8 @@ import { useServiceStatus } from "../components/ServiceStatusProvider";
 import { Play } from "@phosphor-icons/react/Play";
 import { Stop } from "@phosphor-icons/react/Stop";
 import { ShieldCheck } from "@phosphor-icons/react/ShieldCheck";
+import { Warning } from "@phosphor-icons/react/Warning";
+import { Infinity as InfinityIcon } from "@phosphor-icons/react/Infinity";
 
 function formatTime(sec: number) {
   const m = Math.floor(sec / 60).toString().padStart(2, "0");
@@ -15,14 +17,18 @@ function formatTime(sec: number) {
 
 const warningBannerStyle: React.CSSProperties = {
   marginBottom: "24px",
-  padding: "12px 20px",
-  background: "var(--color-glow-soft)",
-  border: "1px solid var(--color-glow)",
-  borderRadius: "var(--radius-md)",
+  padding: "12px 16px",
+  background: "var(--color-warning-bg)",
+  border: "1px solid var(--color-warning-border)",
+  borderRadius: "var(--radius-control)",
   fontSize: "13px",
-  color: "var(--color-vast)",
+  color: "var(--color-warning-text)",
   maxWidth: "480px",
   width: "100%",
+  display: "flex",
+  alignItems: "center",
+  gap: "10px",
+  textAlign: "left",
 };
 
 export default function Home() {
@@ -86,6 +92,9 @@ export default function Home() {
     return (
       <div
         style={{
+          maxWidth: "var(--page-max-width)",
+          margin: "0 auto",
+          padding: "var(--page-padding)",
           minHeight: "440px",
           display: "flex",
           alignItems: "center",
@@ -105,34 +114,36 @@ export default function Home() {
     return (
       <div
         style={{
+          maxWidth: "var(--page-max-width)",
+          margin: "0 auto",
           height: "100%",
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
-          padding: "40px",
+          padding: "var(--page-padding)",
           textAlign: "center",
           gap: "20px",
         }}
       >
         <div style={{ ...warningBannerStyle, marginBottom: 0 }}>
-          ⚠ FocusBlock service is not running. Start it to enable blocking.
+          <Warning size={16} weight="bold" color="var(--color-warning-icon)" style={{ flexShrink: 0 }} />
+          <span>FocusBlock service is not running. Start it to enable blocking.</span>
         </div>
         <div
           style={{
             width: "80px",
             height: "80px",
-            borderRadius: "50%",
+            borderRadius: "var(--radius-pill)",
             background: "var(--color-lumen-dark)",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            opacity: 0.6,
           }}
         >
-          <ShieldCheck size={36} weight="fill" color="var(--color-neutral-400)" />
+          <ShieldCheck size={36} weight="bold" color="var(--color-neutral-400)" />
         </div>
-        <h1 style={{ fontSize: "24px", fontWeight: 700, color: "var(--color-vast)", margin: 0 }}>
+        <h1 style={{ fontFamily: "var(--font-serif)", fontSize: "28px", fontWeight: 700, color: "var(--color-vast)", margin: 0 }}>
           Service Unreachable
         </h1>
         <p style={{ fontSize: "14px", color: "var(--color-neutral-500)", margin: 0, maxWidth: "320px" }}>
@@ -141,6 +152,7 @@ export default function Home() {
         </p>
         <button
           type="button"
+          className="btn-primary"
           onClick={() => void retry()}
           style={{
             padding: "10px 22px",
@@ -150,7 +162,7 @@ export default function Home() {
             background: "var(--color-vast)",
             color: "var(--color-lumen)",
             border: "none",
-            borderRadius: "100px",
+            borderRadius: "var(--radius-pill)",
             cursor: "pointer",
           }}
         >
@@ -163,19 +175,22 @@ export default function Home() {
   return (
     <div
       style={{
+        maxWidth: "var(--page-max-width)",
+        margin: "0 auto",
         minHeight: "440px",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
-        padding: "24px 32px",
+        padding: "var(--page-padding)",
         textAlign: "center",
       }}
     >
       {/* Transient failure while showing last-known-good data */}
       {degraded && (
         <div style={warningBannerStyle}>
-          ⚠ Connection to the service was lost. Showing the last known state — retrying.
+          <Warning size={16} weight="bold" color="var(--color-warning-icon)" style={{ flexShrink: 0 }} />
+          <span>Connection to the service was lost. Showing the last known state — retrying.</span>
         </div>
       )}
 
@@ -184,7 +199,7 @@ export default function Home() {
         style={{
           width: "72px",
           height: "72px",
-          borderRadius: "50%",
+          borderRadius: "var(--radius-pill)",
           background: active ? "var(--color-fathom)" : "var(--color-lumen-dark)",
           display: "flex",
           alignItems: "center",
@@ -195,16 +210,17 @@ export default function Home() {
       >
         <ShieldCheck
           size={32}
-          weight="fill"
+          weight="bold"
           color={active ? "var(--color-lumen)" : "var(--color-neutral-400)"}
         />
       </div>
 
       <h1
         style={{
-          fontSize: "22px",
+          fontFamily: "var(--font-serif)",
+          fontSize: "28px",
           fontWeight: 700,
-          letterSpacing: "-0.5px",
+          letterSpacing: "-0.4px",
           color: "var(--color-vast)",
           margin: "0 0 6px",
         }}
@@ -212,7 +228,7 @@ export default function Home() {
         {active ? (
           active.session.mode === "lockdown" ? (
             <span>
-              <span style={{ color: "var(--color-pulse)" }}>Lockdown</span> Mode Active
+              <span style={{ color: "var(--color-error-text)" }}>Lockdown</span> Mode Active
             </span>
           ) : (
             "Focus Mode Active"
@@ -233,21 +249,29 @@ export default function Home() {
               color: "var(--color-fathom)",
               margin: "10px 0 20px",
               fontFamily: "var(--font-sans)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
             }}
           >
-            {active.remaining_sec !== null ? formatTime(active.remaining_sec) : "∞"}
+            {active.remaining_sec !== null ? (
+              formatTime(active.remaining_sec)
+            ) : (
+              <InfinityIcon size={48} weight="bold" aria-label="No planned end" />
+            )}
           </div>
           <div style={{ fontSize: "13px", color: "var(--color-neutral-500)", marginBottom: "24px" }}>
             {active.session.blocklist_snapshot.length} site
             {active.session.blocklist_snapshot.length !== 1 ? "s" : ""} blocked
           </div>
           {actionError && (
-            <div role="alert" style={{ marginBottom: "14px", fontSize: "12px", color: "var(--color-pulse)" }}>
+            <div role="alert" style={{ marginBottom: "14px", fontSize: "12px", color: "var(--color-error-text)" }}>
               {actionError}
             </div>
           )}
           <button
             type="button"
+            className="btn-primary"
             disabled={stopInFlight}
             onClick={stopSession}
             style={{
@@ -261,10 +285,9 @@ export default function Home() {
               background: "var(--color-vast)",
               color: "var(--color-lumen)",
               border: "none",
-              borderRadius: "100px",
+              borderRadius: "var(--radius-pill)",
               cursor: stopInFlight ? "not-allowed" : "pointer",
               opacity: stopInFlight ? 0.6 : 1,
-              transition: "opacity 0.15s",
               boxShadow: "0 2px 12px rgba(26,26,26,0.15)",
             }}
             onMouseEnter={(event) => {
@@ -274,7 +297,7 @@ export default function Home() {
               event.currentTarget.style.opacity = stopInFlight ? "0.6" : "1";
             }}
           >
-            <Stop weight="fill" size={17} />
+            <Stop weight="bold" size={17} />
             Stop Session
           </button>
         </>
@@ -310,8 +333,8 @@ export default function Home() {
                 padding: "8px 12px",
                 fontSize: "14px",
                 fontFamily: "var(--font-sans)",
-                border: actionError ? "1.5px solid #e05c5c" : "1.5px solid var(--color-lumen-dark)",
-                borderRadius: "8px",
+                border: actionError ? "1.5px solid var(--color-error-border)" : "1.5px solid var(--color-lumen-dark)",
+                borderRadius: "var(--radius-control)",
                 background: "var(--color-surface)",
                 color: "var(--color-vast)",
                 outline: "none",
@@ -323,7 +346,7 @@ export default function Home() {
           </label>
 
           {actionError && (
-            <div role="alert" style={{ marginBottom: "14px", fontSize: "12px", color: "#b02020" }}>
+            <div role="alert" style={{ marginBottom: "14px", fontSize: "12px", color: "var(--color-error-text)" }}>
               {actionError}
             </div>
           )}
@@ -331,6 +354,7 @@ export default function Home() {
           <div style={{ display: "flex", gap: "12px", justifyContent: "center" }}>
             <button
               type="button"
+              className="btn-primary"
               onClick={() => handleStartSession("blocklist")}
               style={{
                 display: "inline-flex",
@@ -343,25 +367,23 @@ export default function Home() {
                 background: "var(--color-fathom)",
                 color: "var(--color-lumen)",
                 border: "none",
-                borderRadius: "100px",
+                borderRadius: "var(--radius-pill)",
                 cursor: "pointer",
-                transition: "opacity 0.15s, transform 0.15s",
                 boxShadow: "0 4px 20px rgba(3,79,70,0.3)",
               }}
               onMouseEnter={(event) => {
                 event.currentTarget.style.opacity = "0.9";
-                event.currentTarget.style.transform = "translateY(-1px)";
               }}
               onMouseLeave={(event) => {
                 event.currentTarget.style.opacity = "1";
-                event.currentTarget.style.transform = "translateY(0)";
               }}
             >
-              <Play weight="fill" size={17} />
+              <Play weight="bold" size={17} />
               focus
             </button>
             <button
               type="button"
+              className="btn-primary"
               onClick={() => handleStartSession("lockdown")}
               style={{
                 display: "inline-flex",
@@ -374,21 +396,18 @@ export default function Home() {
                 background: "var(--color-pulse)",
                 color: "var(--color-lumen)",
                 border: "none",
-                borderRadius: "100px",
+                borderRadius: "var(--radius-pill)",
                 cursor: "pointer",
-                transition: "opacity 0.15s, transform 0.15s",
                 boxShadow: "0 4px 20px rgba(127, 28, 52, 0.3)",
               }}
               onMouseEnter={(event) => {
                 event.currentTarget.style.opacity = "0.9";
-                event.currentTarget.style.transform = "translateY(-1px)";
               }}
               onMouseLeave={(event) => {
                 event.currentTarget.style.opacity = "1";
-                event.currentTarget.style.transform = "translateY(0)";
               }}
             >
-              <ShieldCheck weight="fill" size={17} />
+              <ShieldCheck weight="bold" size={17} />
               lockdown
             </button>
           </div>

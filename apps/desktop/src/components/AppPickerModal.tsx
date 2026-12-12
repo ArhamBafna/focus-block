@@ -229,7 +229,7 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 8 }}
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            className="w-full max-w-3xl max-h-[85vh] rounded-2xl flex flex-col overflow-hidden"
+            className="w-full max-w-3xl max-h-[85vh] rounded-[var(--radius-card)] flex flex-col overflow-hidden"
             style={{
               backgroundColor: "var(--color-lumen)",
               border: "1px solid var(--color-border)",
@@ -247,8 +247,8 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
               <div className="flex justify-between items-center mb-6">
                 <div>
                   <h2
-                    className="text-3xl font-medium tracking-tight"
-                    style={{ color: "var(--color-vast)" }}
+                    className="text-3xl font-bold tracking-tight"
+                    style={{ color: "var(--color-vast)", fontFamily: "var(--font-serif)" }}
                   >
                     Block Applications
                   </h2>
@@ -262,15 +262,16 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
                 <button
                   type="button"
                   onClick={onClose}
-                  className="p-2 rounded-full cursor-pointer transition-colors bg-[var(--color-neutral-50)] hover:bg-[var(--color-lumen-dark)] text-[var(--color-neutral-600)] hover:text-[var(--color-vast)] border border-[var(--color-border)]"
+                  className="btn-icon p-2 rounded-[var(--radius-pill)] cursor-pointer transition-colors bg-[var(--color-neutral-50)] hover:bg-[var(--color-lumen-dark)] text-[var(--color-neutral-600)] hover:text-[var(--color-vast)] border border-[var(--color-border)]"
                 >
-                  <X size={20} />
+                  <X size={20} weight="bold" />
                 </button>
               </div>
 
               <div className="relative">
                 <MagnifyingGlass
                   size={20}
+                  weight="bold"
                   className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--color-neutral-500)]"
                 />
                 <input
@@ -278,7 +279,7 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
                   placeholder="Search apps..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  className="w-full bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-vast)] rounded-xl py-3 pl-12 pr-4 focus:outline-none focus:border-[var(--color-fathom)] focus:ring-1 focus:ring-[var(--color-fathom)] transition-colors placeholder:text-[var(--color-neutral-500)]"
+                  className="w-full bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-vast)] rounded-[var(--radius-control)] py-3 pl-12 pr-4 focus:outline-none focus:border-[var(--color-fathom)] focus:ring-1 focus:ring-[var(--color-fathom)] transition-colors placeholder:text-[var(--color-neutral-500)]"
                 />
               </div>
             </div>
@@ -291,11 +292,11 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
                 </div>
               ) : error ? (
                 <div
-                  className="text-center py-10 rounded-xl border"
+                  className="text-center py-10 rounded-[var(--radius-control)] border"
                   style={{
-                    color: "var(--color-pulse)",
-                    backgroundColor: "var(--color-pulse-soft)",
-                    borderColor: "var(--color-border)",
+                    color: "var(--color-error-text)",
+                    backgroundColor: "var(--color-error-bg)",
+                    borderColor: "var(--color-error-border)",
                   }}
                 >
                   Failed to load applications: {error}
@@ -328,7 +329,7 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
                           return (
                             <div
                               key={`${app.target.kind}-${targetKey}-${idx}`}
-                              className={`flex items-center justify-between p-4 rounded-xl border transition-colors duration-150 cursor-pointer ${
+                              className={`flex items-center justify-between p-4 rounded-[var(--radius-card)] border transition-colors duration-150 cursor-pointer ${
                                 active
                                   ? "bg-[var(--color-accent-50)] border-[var(--color-fathom)]"
                                   : "bg-[var(--color-surface)] border-[var(--color-border)] hover:border-[var(--color-neutral-400)]"
@@ -336,7 +337,7 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
                               onClick={() => onToggleApp(app)}
                             >
                               <div className="flex items-center gap-4 overflow-hidden">
-                                <div className="w-10 h-10 rounded-lg bg-[var(--color-neutral-50)] border border-[var(--color-border)] flex items-center justify-center shrink-0">
+                                <div className="w-10 h-10 rounded-[var(--radius-control)] bg-[var(--color-neutral-50)] border border-[var(--color-border)] flex items-center justify-center shrink-0">
                                   {app.iconDataUri ? (
                                     <img src={app.iconDataUri} alt="" className="w-6 h-6" />
                                   ) : (

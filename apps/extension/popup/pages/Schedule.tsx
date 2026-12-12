@@ -20,7 +20,7 @@ function modeLabel(mode: SessionMode) {
 }
 
 function modeColor(mode: SessionMode) {
-  return mode === "lockdown" ? "var(--color-pulse)" : "var(--color-fathom)";
+  return mode === "lockdown" ? "var(--color-error-text)" : "var(--color-fathom)";
 }
 
 function displayTime(value: string) {
@@ -131,9 +131,9 @@ export default function Schedule() {
   };
 
   return (
-    <div style={{ padding: "20px", maxWidth: "380px" }}>
+    <div style={{ padding: "var(--page-padding)", maxWidth: "var(--page-max-width)" }}>
       <div style={{ marginBottom: "16px" }}>
-        <h1 style={{ fontSize: "18px", fontWeight: 700, color: "var(--color-vast)", margin: 0, letterSpacing: "-0.3px" }}>
+        <h1 style={{ fontFamily: "var(--font-serif)", fontSize: "22px", fontWeight: 700, color: "var(--color-vast)", margin: 0, letterSpacing: "-0.3px" }}>
           Schedule
         </h1>
         <p style={{ margin: "4px 0 0", fontSize: "12px", color: "var(--color-neutral-500)", lineHeight: 1.45 }}>
@@ -219,7 +219,7 @@ export default function Schedule() {
 
         {error && <div role="alert" style={errorStyle}>{error}</div>}
 
-        <button type="submit" disabled={saving} style={{ ...primaryButtonStyle, cursor: saving ? "wait" : "pointer", opacity: saving ? 0.7 : 1 }}>
+        <button type="submit" className="btn-primary" disabled={saving} style={{ ...primaryButtonStyle, cursor: saving ? "wait" : "pointer", opacity: saving ? 0.7 : 1 }}>
           {editingId ? <PencilSimple size={15} weight="bold" /> : <Plus size={15} weight="bold" />}
           {editingId ? "Save changes" : "Add schedule"}
         </button>
@@ -227,14 +227,14 @@ export default function Schedule() {
 
       <div style={{ display: "flex", flexDirection: "column", gap: "7px" }}>
         {schedules.map((schedule) => (
-          <div key={schedule.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", padding: "11px 12px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "10px" }}>
+          <div key={schedule.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", padding: "11px 12px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-card)" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "9px", minWidth: 0 }}>
-              <div style={{ width: "30px", height: "30px", borderRadius: "8px", background: schedule.mode === "lockdown" ? "#fff1f0" : "var(--color-accent-50)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                <CalendarDots size={15} color={modeColor(schedule.mode)} weight="fill" />
+              <div style={{ width: "30px", height: "30px", borderRadius: "var(--radius-control)", background: schedule.mode === "lockdown" ? "var(--color-error-bg)" : "var(--color-accent-50)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                <CalendarDots size={15} color={modeColor(schedule.mode)} weight="bold" />
               </div>
               <div style={{ minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "5px", fontSize: "13px", fontWeight: 600, color: "var(--color-vast)" }}>
-                  <Clock size={13} color="var(--color-neutral-400)" />
+                  <Clock size={13} weight="bold" color="var(--color-neutral-400)" />
                   {displayTime(schedule.start_time)} – {displayTime(schedule.end_time)}
                 </div>
                 <div style={{ marginTop: "3px", fontSize: "11px", color: "var(--color-neutral-500)", lineHeight: 1.35 }}>
@@ -246,11 +246,11 @@ export default function Schedule() {
               </div>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: "2px" }}>
-              <button type="button" onClick={() => beginEdit(schedule)} aria-label={`Edit ${schedule.start_time} schedule`} style={iconButtonStyle}>
-                <PencilSimple size={15} />
+              <button type="button" className="btn-icon" onClick={() => beginEdit(schedule)} aria-label={`Edit ${schedule.start_time} schedule`} style={iconButtonStyle}>
+                <PencilSimple size={15} weight="bold" />
               </button>
-              <button type="button" onClick={() => removeSchedule(schedule.id)} aria-label={`Delete ${schedule.start_time} schedule`} style={iconButtonStyle}>
-                <Trash size={15} />
+              <button type="button" className="btn-icon-danger" onClick={() => removeSchedule(schedule.id)} aria-label={`Delete ${schedule.start_time} schedule`} style={iconButtonStyle}>
+                <Trash size={15} weight="bold" />
               </button>
             </div>
           </div>
@@ -268,11 +268,11 @@ export default function Schedule() {
 
 const labelStyle = { display: "flex", flexDirection: "column" as const, gap: "5px", fontSize: "11px", color: "var(--color-neutral-500)", fontWeight: 600 };
 const sectionLabelStyle = { marginBottom: "6px", fontSize: "11px", color: "var(--color-neutral-500)", fontWeight: 600 };
-const inputStyle = { width: "100%", padding: "9px 10px", border: "1px solid var(--color-lumen-dark)", borderRadius: "8px", background: "var(--color-lumen)", color: "var(--color-vast)", fontFamily: "var(--font-sans)", fontSize: "13px", outline: "none", boxSizing: "border-box" as const };
-const formStyle = { background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "14px", padding: "14px", marginBottom: "16px" };
-const presetButtonStyle = { border: "1px solid var(--color-lumen-dark)", borderRadius: "8px", color: "var(--color-vast)", padding: "6px 8px", fontFamily: "var(--font-sans)", fontSize: "11px", fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap" as const };
-const dayButtonStyle = { height: "29px", border: "1px solid var(--color-lumen-dark)", borderRadius: "8px", fontFamily: "var(--font-sans)", fontSize: "12px", fontWeight: 700, cursor: "pointer" };
-const primaryButtonStyle = { width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", padding: "10px 14px", border: "none", borderRadius: "100px", background: "var(--color-vast)", color: "var(--color-lumen)", fontFamily: "var(--font-sans)", fontSize: "13px", fontWeight: 600 };
+const inputStyle = { width: "100%", padding: "9px 10px", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-control)", background: "var(--color-lumen)", color: "var(--color-vast)", fontFamily: "var(--font-sans)", fontSize: "13px", outline: "none", boxSizing: "border-box" as const };
+const formStyle = { background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-card)", padding: "14px", marginBottom: "16px" };
+const presetButtonStyle = { border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-control)", color: "var(--color-vast)", padding: "6px 8px", fontFamily: "var(--font-sans)", fontSize: "11px", fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap" as const };
+const dayButtonStyle = { height: "29px", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-control)", fontFamily: "var(--font-sans)", fontSize: "12px", fontWeight: 700, cursor: "pointer" };
+const primaryButtonStyle = { width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", padding: "10px 14px", border: "none", borderRadius: "var(--radius-pill)", background: "var(--color-vast)", color: "var(--color-lumen)", fontFamily: "var(--font-sans)", fontSize: "13px", fontWeight: 600 };
 const quietButtonStyle = { display: "inline-flex", alignItems: "center", gap: "3px", border: "none", background: "transparent", color: "var(--color-neutral-500)", fontFamily: "var(--font-sans)", fontSize: "11px", fontWeight: 600, cursor: "pointer", padding: "3px" };
-const iconButtonStyle = { display: "flex", alignItems: "center", justifyContent: "center", width: "28px", height: "28px", border: "none", borderRadius: "7px", background: "transparent", color: "var(--color-neutral-400)", cursor: "pointer" };
-const errorStyle = { marginBottom: "10px", padding: "9px 10px", borderRadius: "8px", background: "var(--color-pulse-soft)", color: "var(--color-pulse)", fontSize: "12px", lineHeight: 1.35 };
+const iconButtonStyle = { display: "flex", alignItems: "center", justifyContent: "center", width: "28px", height: "28px", border: "none", borderRadius: "var(--radius-control)", background: "transparent", cursor: "pointer" };
+const errorStyle = { marginBottom: "10px", padding: "9px 10px", borderRadius: "var(--radius-control)", background: "var(--color-error-bg)", border: "1px solid var(--color-error-border)", color: "var(--color-error-text)", fontSize: "12px", lineHeight: 1.35 };

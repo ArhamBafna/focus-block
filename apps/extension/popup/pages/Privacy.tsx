@@ -6,7 +6,7 @@ const sectionStyle: React.CSSProperties = {
   padding: "12px 14px",
   background: "var(--color-surface)",
   border: "1px solid var(--color-lumen-dark)",
-  borderRadius: "10px",
+  borderRadius: "var(--radius-card)",
 };
 
 const headingStyle: React.CSSProperties = {
@@ -31,7 +31,7 @@ const listItemStyle: React.CSSProperties = {
 
 export default function Privacy() {
   return (
-    <div style={{ padding: "20px 20px", maxWidth: "380px" }}>
+    <div style={{ padding: "var(--page-padding)", maxWidth: "var(--page-max-width)" }}>
       {/* Header */}
       <div style={{ marginBottom: "16px" }}>
         <Link
@@ -50,7 +50,7 @@ export default function Privacy() {
           <ArrowLeft size={12} weight="bold" />
           Settings
         </Link>
-        <h1 style={{ fontSize: "18px", fontWeight: 700, color: "var(--color-vast)", margin: 0, letterSpacing: "-0.3px" }}>
+        <h1 style={{ fontFamily: "var(--font-serif)", fontSize: "22px", fontWeight: 700, color: "var(--color-vast)", margin: 0, letterSpacing: "-0.3px" }}>
           Privacy
         </h1>
         <p style={{ margin: "4px 0 0", fontSize: "12px", color: "var(--color-neutral-500)" }}>

@@ -36,8 +36,8 @@ const inputStyle = (hasError: boolean) => ({
   padding: "8px 12px",
   fontSize: "13px",
   fontFamily: "var(--font-sans)",
-  border: hasError ? "1.5px solid #e05c5c" : "1.5px solid var(--color-lumen-dark)",
-  borderRadius: "8px",
+  border: hasError ? "1.5px solid var(--color-error-border)" : "1.5px solid var(--color-lumen-dark)",
+  borderRadius: "var(--radius-control)",
   background: "var(--color-surface)",
   color: "var(--color-vast)",
   outline: "none",
@@ -54,7 +54,7 @@ const addButtonStyle = {
   background: "var(--color-vast)",
   color: "var(--color-lumen)",
   border: "none",
-  borderRadius: "8px",
+  borderRadius: "var(--radius-control)",
   cursor: "pointer",
   whiteSpace: "nowrap" as const,
 };
@@ -63,9 +63,8 @@ const removeButtonStyle = {
   background: "none",
   border: "none",
   cursor: "pointer",
-  padding: "3px",
-  borderRadius: "5px",
-  color: "var(--color-neutral-400)",
+  padding: "4px",
+  borderRadius: "var(--radius-control)",
   display: "flex",
   alignItems: "center",
 };
@@ -212,9 +211,9 @@ export default function Whitelist() {
       : 0;
 
   return (
-    <div style={{ padding: "20px", maxWidth: "380px" }}>
+    <div style={{ padding: "var(--page-padding)", maxWidth: "var(--page-max-width)" }}>
       <div style={{ marginBottom: "16px" }}>
-        <h1 style={{ fontSize: "18px", fontWeight: 700, color: "var(--color-vast)", margin: 0, letterSpacing: "-0.3px" }}>
+        <h1 style={{ fontFamily: "var(--font-serif)", fontSize: "22px", fontWeight: 700, color: "var(--color-vast)", margin: 0, letterSpacing: "-0.3px" }}>
           Allowlist
         </h1>
         <p style={{ margin: "4px 0 0", fontSize: "12px", color: "var(--color-neutral-500)" }}>
@@ -235,11 +234,12 @@ export default function Whitelist() {
           style={{ ...inputStyle(Boolean(error)), width: "100%", boxSizing: "border-box" }}
         />
         <div style={{ display: "flex", gap: "8px", marginTop: "8px" }}>
-          <button type="submit" style={{ ...addButtonStyle, flex: 1, justifyContent: "center" }}>
+          <button type="submit" className="btn-primary" style={{ ...addButtonStyle, flex: 1, justifyContent: "center" }}>
             <Plus size={13} weight="bold" /> Add
           </button>
           <button
             type="button"
+            className="btn-primary"
             onClick={() => void handleStartTempAllow()}
             style={{ ...addButtonStyle, flex: 1, justifyContent: "center" }}
           >
@@ -249,7 +249,7 @@ export default function Whitelist() {
       </form>
 
       {error && (
-        <div style={{ marginBottom: "12px", padding: "8px 12px", background: "#fff0f0", border: "1px solid #f8d0d0", borderRadius: "8px", fontSize: "12px", color: "var(--color-pulse)" }}>
+        <div style={{ marginBottom: "12px", padding: "8px 12px", background: "var(--color-error-bg)", border: "1px solid var(--color-error-border)", borderRadius: "var(--radius-control)", fontSize: "12px", color: "var(--color-error-text)" }}>
           {error}
         </div>
       )}
@@ -262,8 +262,8 @@ export default function Whitelist() {
           style={{ position: "fixed", inset: 0, zIndex: 10, display: "flex", alignItems: "center", justifyContent: "center", padding: "20px", background: "rgba(0, 0, 0, 0.35)" }}
         >
           {tempStep === "wait" ? (
-            <div style={{ width: "100%", maxWidth: "310px", padding: "18px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "12px", boxShadow: "0 12px 32px rgba(0, 0, 0, 0.2)", textAlign: "center" }}>
-              <h2 id="temporary-allow-title" style={{ margin: 0, fontSize: "15px", color: "var(--color-vast)" }}>
+            <div style={{ width: "100%", maxWidth: "310px", padding: "18px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-card)", boxShadow: "0 12px 32px rgba(0, 0, 0, 0.2)", textAlign: "center" }}>
+              <h2 id="temporary-allow-title" style={{ margin: 0, fontFamily: "var(--font-serif)", fontSize: "18px", color: "var(--color-vast)" }}>
                 Temporary Allow ({tempAttempt.used_count + 1} of {tempAttempt.max_count})
               </h2>
               <p style={{ margin: "8px 0 14px", fontSize: "12px", color: "var(--color-neutral-500)", lineHeight: 1.45 }}>
@@ -273,14 +273,14 @@ export default function Whitelist() {
                 {waitRemainingSec}s
               </div>
               <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
-                <button type="button" onClick={closeTempModal} style={{ ...addButtonStyle, background: "#e6e6df", color: "var(--color-vast)" }}>
+                <button type="button" onClick={closeTempModal} style={{ ...addButtonStyle, background: "var(--color-neutral-100)", color: "var(--color-vast)" }}>
                   Cancel
                 </button>
               </div>
             </div>
           ) : (
-            <form onSubmit={handleTempAllow} style={{ width: "100%", maxWidth: "310px", padding: "18px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "12px", boxShadow: "0 12px 32px rgba(0, 0, 0, 0.2)" }}>
-              <h2 id="temporary-allow-title" style={{ margin: 0, fontSize: "15px", color: "var(--color-vast)" }}>
+            <form onSubmit={handleTempAllow} style={{ width: "100%", maxWidth: "310px", padding: "18px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-card)", boxShadow: "0 12px 32px rgba(0, 0, 0, 0.2)" }}>
+              <h2 id="temporary-allow-title" style={{ margin: 0, fontFamily: "var(--font-serif)", fontSize: "18px", color: "var(--color-vast)" }}>
                 Temporary Allow ({tempAttempt.used_count + 1} of {tempAttempt.max_count})
               </h2>
               <p style={{ margin: "6px 0 12px", fontSize: "12px", color: "var(--color-neutral-500)" }}>
@@ -304,13 +304,13 @@ export default function Whitelist() {
                   value={tempDurationValue}
                   onChange={(e) => setTempDurationValue(Number(e.target.value))}
                   aria-label="Temporary allow duration"
-                  style={{ width: "68px", padding: "7px 10px", borderRadius: "8px", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", fontSize: "14px", fontWeight: 600, color: "var(--color-vast)", textAlign: "center", fontFamily: "var(--font-sans)" }}
+                  style={{ width: "68px", padding: "7px 10px", borderRadius: "var(--radius-control)", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", fontSize: "14px", fontWeight: 600, color: "var(--color-vast)", textAlign: "center", fontFamily: "var(--font-sans)" }}
                 />
                 <select
                   value={tempDurationUnit}
                   onChange={(e) => setTempDurationUnit(e.target.value as TemporaryAllowUnit)}
                   aria-label="Temporary allow duration unit"
-                  style={{ flex: 1, padding: "7px 10px", borderRadius: "8px", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", fontSize: "13px", color: "var(--color-vast)", fontFamily: "var(--font-sans)" }}
+                  style={{ flex: 1, padding: "7px 10px", borderRadius: "var(--radius-control)", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", fontSize: "13px", color: "var(--color-vast)", fontFamily: "var(--font-sans)" }}
                 >
                   <option value="seconds">seconds (1–60)</option>
                   <option value="minutes">minutes (1–60)</option>
@@ -323,12 +323,12 @@ export default function Whitelist() {
                 placeholder="Written reason required..."
                 aria-label="Reason for temporary allow"
                 rows={3}
-                style={{ width: "100%", padding: "8px 10px", borderRadius: "8px", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", fontSize: "12px", color: "var(--color-vast)", fontFamily: "var(--font-sans)", resize: "none", boxSizing: "border-box" }}
+                style={{ width: "100%", padding: "8px 10px", borderRadius: "var(--radius-control)", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", fontSize: "12px", color: "var(--color-vast)", fontFamily: "var(--font-sans)", resize: "none", boxSizing: "border-box" }}
               />
-              {tempModalError && <div role="alert" style={{ marginTop: "8px", fontSize: "12px", color: "var(--color-pulse)" }}>{tempModalError}</div>}
+              {tempModalError && <div role="alert" style={{ marginTop: "8px", fontSize: "12px", color: "var(--color-error-text)" }}>{tempModalError}</div>}
               <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "14px" }}>
-                <button type="button" onClick={closeTempModal} style={{ ...addButtonStyle, background: "#e6e6df", color: "var(--color-vast)" }}>Cancel</button>
-                <button type="submit" disabled={submittingTemp} style={{ ...addButtonStyle, opacity: submittingTemp ? 0.65 : 1 }}>Allow Temporarily</button>
+                <button type="button" onClick={closeTempModal} style={{ ...addButtonStyle, background: "var(--color-neutral-100)", color: "var(--color-vast)" }}>Cancel</button>
+                <button type="submit" className="btn-primary" disabled={submittingTemp} style={{ ...addButtonStyle, borderRadius: "var(--radius-pill)", opacity: submittingTemp ? 0.65 : 1 }}>Allow Temporarily</button>
               </div>
             </form>
           )}
@@ -342,9 +342,9 @@ export default function Whitelist() {
               Permanent
             </div>
             {domains.map((entry) => (
-              <div key={entry.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "8px" }}>
+              <div key={entry.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-card)" }}>
                 <span style={{ fontSize: "13px", fontWeight: 500, color: "var(--color-vast)", overflowWrap: "anywhere" }}>{entry.domain}</span>
-                <button aria-label={`Remove ${entry.domain}`} onClick={async () => {
+                <button type="button" className="btn-icon-danger" aria-label={`Remove ${entry.domain}`} onClick={async () => {
                   setError(null);
                   try {
                     await ipc.removeWhitelist(entry.id);
@@ -353,7 +353,7 @@ export default function Whitelist() {
                     setError(e?.message || String(e));
                   }
                 }} style={removeButtonStyle}>
-                  <Trash size={14} />
+                  <Trash size={14} weight="bold" />
                 </button>
               </div>
             ))}
@@ -366,21 +366,21 @@ export default function Whitelist() {
               Temporary
             </div>
             {temporaryAllows.map((entry) => (
-              <div key={entry.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "10px 12px", background: "#f2faf7", border: "1px solid #cfe8de", borderRadius: "8px" }}>
+              <div key={entry.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "10px 12px", background: "var(--color-success-bg)", border: "1px solid var(--color-success-border)", borderRadius: "var(--radius-card)" }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
                     <span style={{ fontSize: "13px", fontWeight: 500, color: "var(--color-vast)", overflowWrap: "anywhere" }}>{entry.domain}</span>
-                    <span style={{ padding: "2px 5px", borderRadius: "4px", background: "#d9f0e7", color: "#216650", fontSize: "9px", fontWeight: 700, letterSpacing: "0.3px" }}>TEMPORARY</span>
+                    <span style={{ padding: "2px 6px", borderRadius: "var(--radius-pill)", background: "var(--color-accent-100)", color: "var(--color-success-text)", fontSize: "9px", fontWeight: 700, letterSpacing: "0.3px" }}>TEMPORARY</span>
                   </div>
                   {entry.reason && (
                     <div style={{ marginTop: "2px", fontSize: "11px", color: "var(--color-neutral-500)", overflowWrap: "anywhere" }}>
                       {entry.reason}
                     </div>
                   )}
-                  <div aria-live="polite" style={{ marginTop: "3px", fontSize: "11px", color: "#397760" }}>{remainingTime(entry.expires_at, now)}</div>
+                  <div aria-live="polite" style={{ marginTop: "3px", fontSize: "11px", color: "var(--color-success-text)" }}>{remainingTime(entry.expires_at, now)}</div>
                 </div>
-                <button aria-label={`Remove temporary allow for ${entry.domain}`} onClick={async () => { await ipc.removeTemporaryAllow(entry.id); await fetchDomains(); }} style={removeButtonStyle}>
-                  <Trash size={14} />
+                <button type="button" className="btn-icon-danger" aria-label={`Remove temporary allow for ${entry.domain}`} onClick={async () => { await ipc.removeTemporaryAllow(entry.id); await fetchDomains(); }} style={removeButtonStyle}>
+                  <Trash size={14} weight="bold" />
                 </button>
               </div>
             ))}

@@ -93,11 +93,11 @@ export default function Presets() {
   };
 
   return (
-    <div style={{ padding: "20px", maxWidth: "380px" }}>
+    <div style={{ padding: "var(--page-padding)", maxWidth: "var(--page-max-width)", margin: "0 auto" }}>
       {/* Header */}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "16px" }}>
         <div>
-          <h1 style={{ fontSize: "18px", fontWeight: 700, color: "var(--color-vast)", margin: 0, letterSpacing: "-0.3px" }}>
+          <h1 style={{ fontFamily: "var(--font-serif)", fontSize: "24px", fontWeight: 700, color: "var(--color-vast)", margin: 0, letterSpacing: "-0.3px" }}>
             Presets
           </h1>
           <p style={{ margin: "4px 0 0", fontSize: "12px", color: "var(--color-neutral-500)" }}>
@@ -105,22 +105,23 @@ export default function Presets() {
           </p>
         </div>
         <button
+          type="button"
+          className="btn-primary"
           onClick={() => setShowForm(true)}
           style={{
             display: "flex",
             alignItems: "center",
             gap: "4px",
-            padding: "8px 12px",
+            padding: "8px 14px",
             fontSize: "12px",
             fontWeight: 600,
             fontFamily: "var(--font-sans)",
             background: "var(--color-vast)",
             color: "var(--color-lumen)",
             border: "none",
-            borderRadius: "8px",
+            borderRadius: "var(--radius-pill)",
             cursor: "pointer",
             whiteSpace: "nowrap",
-            transition: "opacity 0.15s",
           }}
           onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.opacity = "0.85")}
           onMouseLeave={(e) => ((e.currentTarget as HTMLElement).style.opacity = "1")}
@@ -138,16 +139,18 @@ export default function Presets() {
             padding: "20px",
             background: "var(--color-surface)",
             border: "1.5px solid var(--color-lumen-dark)",
-            borderRadius: "12px",
+            borderRadius: "var(--radius-card)",
           }}
         >
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "16px" }}>
             <span style={{ fontSize: "15px", fontWeight: 600, color: "var(--color-vast)" }}>New Preset</span>
             <button
+              type="button"
+              className="btn-icon"
               onClick={() => { setShowForm(false); setForm(EMPTY_FORM); }}
-              style={{ background: "none", border: "none", cursor: "pointer", color: "var(--color-neutral-400)", display: "flex", padding: "2px" }}
+              style={{ background: "none", border: "none", cursor: "pointer", display: "flex", padding: "4px", borderRadius: "var(--radius-control)" }}
             >
-              <X size={16} />
+              <X size={16} weight="bold" />
             </button>
           </div>
           <form onSubmit={handleCreate} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
@@ -167,7 +170,7 @@ export default function Presets() {
                   fontSize: "14px",
                   fontFamily: "var(--font-sans)",
                   border: "1.5px solid var(--color-lumen-dark)",
-                  borderRadius: "8px",
+                  borderRadius: "var(--radius-control)",
                   background: "var(--color-background)",
                   color: "var(--color-vast)",
                   outline: "none",
@@ -192,7 +195,7 @@ export default function Presets() {
                     fontSize: "14px",
                     fontFamily: "var(--font-sans)",
                     border: "1.5px solid var(--color-lumen-dark)",
-                    borderRadius: "8px",
+                    borderRadius: "var(--radius-control)",
                     background: "var(--color-background)",
                     color: "var(--color-vast)",
                     outline: "none",
@@ -221,7 +224,7 @@ export default function Presets() {
                     fontSize: "14px",
                     fontFamily: "var(--font-sans)",
                     border: "1.5px solid var(--color-lumen-dark)",
-                    borderRadius: "8px",
+                    borderRadius: "var(--radius-control)",
                     background: "var(--color-background)",
                     color: "var(--color-vast)",
                     outline: "none",
@@ -249,7 +252,7 @@ export default function Presets() {
                     fontSize: "14px",
                     fontFamily: "var(--font-sans)",
                     border: "1.5px solid var(--color-lumen-dark)",
-                    borderRadius: "8px",
+                    borderRadius: "var(--radius-control)",
                     background: "var(--color-background)",
                     color: "var(--color-vast)",
                     outline: "none",
@@ -276,7 +279,7 @@ export default function Presets() {
                   background: "transparent",
                   color: "var(--color-neutral-600)",
                   border: "1.5px solid var(--color-lumen-dark)",
-                  borderRadius: "8px",
+                  borderRadius: "var(--radius-control)",
                   cursor: "pointer",
                 }}
               >
@@ -284,6 +287,7 @@ export default function Presets() {
               </button>
               <button
                 type="submit"
+                className="btn-primary"
                 disabled={saving}
                 style={{
                   padding: "8px 20px",
@@ -293,7 +297,7 @@ export default function Presets() {
                   background: "var(--color-vast)",
                   color: "var(--color-lumen)",
                   border: "none",
-                  borderRadius: "8px",
+                  borderRadius: "var(--radius-pill)",
                   cursor: saving ? "not-allowed" : "pointer",
                   opacity: saving ? 0.7 : 1,
                 }}
@@ -306,7 +310,7 @@ export default function Presets() {
       )}
 
       {error && (
-        <div role="alert" style={{ marginBottom: "12px", padding: "8px 12px", background: "#fff0f0", border: "1px solid #f8d0d0", borderRadius: "8px", fontSize: "12px", color: "var(--color-pulse)" }}>
+        <div role="alert" style={{ marginBottom: "12px", padding: "8px 12px", background: "var(--color-error-bg)", border: "1px solid var(--color-error-border)", borderRadius: "var(--radius-control)", fontSize: "12px", color: "var(--color-error-text)" }}>
           {error}
         </div>
       )}
@@ -317,10 +321,10 @@ export default function Presets() {
           <div
             key={p.id}
             style={{
-              padding: "12px",
+              padding: "12px 14px",
               background: "var(--color-surface)",
               border: "1px solid var(--color-lumen-dark)",
-              borderRadius: "8px",
+              borderRadius: "var(--radius-card)",
               display: "flex",
               flexDirection: "column",
               gap: "8px",
@@ -331,11 +335,11 @@ export default function Presets() {
                 <div style={{ fontSize: "15px", fontWeight: 600, color: "var(--color-vast)" }}>{p.name}</div>
                 <div style={{ display: "flex", alignItems: "center", gap: "10px", marginTop: "4px" }}>
                   <span style={{ display: "flex", alignItems: "center", gap: "4px", fontSize: "12px", color: "var(--color-neutral-500)" }}>
-                    <Shield size={12} />
+                    <Shield size={12} weight="bold" />
                     <span style={{ textTransform: "capitalize" }}>{p.mode}</span>
                   </span>
                   <span style={{ display: "flex", alignItems: "center", gap: "4px", fontSize: "12px", color: "var(--color-neutral-500)" }}>
-                    <Clock size={12} />
+                    <Clock size={12} weight="bold" />
                     {p.duration_minutes}m
                   </span>
                   <span style={{ fontSize: "12px", color: "var(--color-neutral-500)" }}>
@@ -350,6 +354,7 @@ export default function Presets() {
               <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
                 <button
                   type="button"
+                  className="btn-primary"
                   disabled={startingId !== null}
                   onClick={() => handleStart(p)}
                   aria-label={`Start preset ${p.name}`}
@@ -357,26 +362,26 @@ export default function Presets() {
                     display: "inline-flex",
                     alignItems: "center",
                     gap: "5px",
-                    padding: "5px 10px",
+                    padding: "6px 12px",
                     fontSize: "12px",
                     fontWeight: 600,
                     fontFamily: "var(--font-sans)",
                     background: p.mode === "lockdown" ? "var(--color-pulse)" : "var(--color-fathom)",
                     color: "var(--color-lumen)",
                     border: "none",
-                    borderRadius: "6px",
+                    borderRadius: "var(--radius-pill)",
                     cursor: startingId ? "not-allowed" : "pointer",
                     opacity: startingId && startingId !== p.id ? 0.6 : 1,
-                    transition: "opacity 0.15s",
                   }}
                   onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.opacity = "0.9")}
                   onMouseLeave={(e) => ((e.currentTarget as HTMLElement).style.opacity = "1")}
                 >
-                  <Play size={11} weight="fill" />
+                  <Play size={11} weight="bold" />
                   {startingId === p.id ? "Starting…" : "Start"}
                 </button>
                 <button
                   type="button"
+                  className="btn-icon-danger"
                   disabled={startingId !== null}
                   onClick={() => handleDelete(p)}
                   style={{
@@ -384,18 +389,14 @@ export default function Presets() {
                     border: "none",
                     cursor: startingId ? "not-allowed" : "pointer",
                     padding: "4px",
-                    borderRadius: "6px",
-                    color: "var(--color-neutral-400)",
+                    borderRadius: "var(--radius-control)",
                     display: "flex",
                     alignItems: "center",
                     flexShrink: 0,
-                    transition: "color 0.15s",
                   }}
-                  onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.color = "#e05c5c")}
-                  onMouseLeave={(e) => ((e.currentTarget as HTMLElement).style.color = "var(--color-neutral-400)")}
                   aria-label={`Delete preset ${p.name}`}
                 >
-                  <Trash size={15} />
+                  <Trash size={15} weight="bold" />
                 </button>
               </div>
             </div>

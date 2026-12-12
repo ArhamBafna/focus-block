@@ -215,7 +215,7 @@ describe("AppPickerModal warm styling and behavior", () => {
     expect(container.innerHTML).not.toMatch(FORBIDDEN_DARK_OR_NEON_RE);
   });
 
-  it("renders error state with semantic pulse tokens", async () => {
+  it("renders error state with semantic error tokens", async () => {
     listInstalledApps.mockRejectedValue(new Error("Service unavailable"));
 
     const { container } = render(
@@ -223,8 +223,9 @@ describe("AppPickerModal warm styling and behavior", () => {
     );
 
     const errEl = await screen.findByText(/Failed to load applications: Service unavailable/);
-    expect(errEl.style.color).toBe("var(--color-pulse)");
-    expect(errEl.style.backgroundColor).toBe("var(--color-pulse-soft)");
+    expect(errEl.style.color).toBe("var(--color-error-text)");
+    expect(errEl.style.backgroundColor).toBe("var(--color-error-bg)");
+    expect(errEl.style.borderColor).toBe("var(--color-error-border)");
     expect(container.innerHTML).not.toMatch(FORBIDDEN_DARK_OR_NEON_RE);
   });
 });

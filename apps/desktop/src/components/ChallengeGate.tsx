@@ -131,7 +131,7 @@ export function ChallengeGate({
           overflowY: "auto",
           background: "var(--color-background)",
           border: "1px solid var(--color-lumen-dark)",
-          borderRadius: "var(--radius-xl)",
+          borderRadius: "var(--radius-card)",
           padding: "24px",
           boxSizing: "border-box",
           boxShadow: "0 20px 50px rgba(26, 26, 26, 0.25)",
@@ -145,7 +145,8 @@ export function ChallengeGate({
           style={{
             cursor: "default",
             userSelect: "none",
-            fontSize: "18px",
+            fontSize: "22px",
+            fontFamily: "var(--font-serif)",
             color: "var(--color-vast)",
             textAlign: "center",
             margin: "0 0 16px 0",
@@ -160,9 +161,10 @@ export function ChallengeGate({
             style={{
               marginBottom: "12px",
               padding: "8px 10px",
-              borderRadius: "8px",
-              background: "var(--color-pulse-soft)",
-              color: "var(--color-pulse)",
+              borderRadius: "var(--radius-control)",
+              background: "var(--color-error-bg)",
+              border: "1px solid var(--color-error-border)",
+              color: "var(--color-error-text)",
               fontSize: "12px",
               textAlign: "center",
             }}
@@ -208,12 +210,13 @@ export function ChallengeGate({
 
         <button
           type="button"
+          className="btn-primary"
           disabled={submitting}
           onClick={handleCancel}
           style={{
             marginTop: "24px",
             padding: "10px 20px",
-            borderRadius: "100px",
+            borderRadius: "var(--radius-pill)",
             border: "1px solid var(--color-lumen-dark)",
             background: "var(--color-surface)",
             color: "var(--color-neutral-600)",
@@ -277,6 +280,7 @@ function CountdownChallenge({
       </div>
       <button
         type="button"
+        className="btn-primary"
         disabled={isDisabled}
         onClick={handleSubmit}
         style={{
@@ -286,7 +290,7 @@ function CountdownChallenge({
           padding: "10px 20px",
           background: "var(--color-vast)",
           color: "var(--color-white)",
-          borderRadius: "100px",
+          borderRadius: "var(--radius-pill)",
           border: "none",
           cursor: isDisabled ? "not-allowed" : "pointer",
           fontWeight: 600,
@@ -359,7 +363,7 @@ function TypingChallenge({
           color: "var(--color-neutral-600)",
           background: "var(--color-surface)",
           padding: "12px",
-          borderRadius: "8px",
+          borderRadius: "var(--radius-card)",
           marginBottom: "16px",
           marginTop: 0,
         }}
@@ -367,7 +371,7 @@ function TypingChallenge({
         {textToType.split("").map((char, i) => {
           let color = "inherit";
           if (i < input.length) {
-            color = input[i] === char ? "var(--color-fathom)" : "var(--color-pulse)";
+            color = input[i] === char ? "var(--color-fathom)" : "var(--color-error-text)";
           }
           return (
             <span key={i} style={{ color }}>
@@ -386,7 +390,7 @@ function TypingChallenge({
           width: "100%",
           height: "100px",
           padding: "8px",
-          borderRadius: "8px",
+          borderRadius: "var(--radius-control)",
           border: "1px solid var(--color-neutral-200)",
           background: "var(--color-surface)",
           color: "var(--color-vast)",
@@ -397,12 +401,13 @@ function TypingChallenge({
         }}
       />
       {errorMsg && (
-        <div style={{ fontSize: "12px", color: "var(--color-pulse)", marginTop: "8px", fontWeight: 500 }}>
+        <div style={{ fontSize: "12px", color: "var(--color-error-text)", marginTop: "8px", fontWeight: 500 }}>
           {errorMsg}
         </div>
       )}
       <button
         type="button"
+        className="btn-primary"
         disabled={isDisabled}
         onClick={handleSubmit}
         style={{
@@ -412,7 +417,7 @@ function TypingChallenge({
           padding: "10px",
           background: "var(--color-vast)",
           color: "var(--color-white)",
-          borderRadius: "100px",
+          borderRadius: "var(--radius-pill)",
           border: "none",
           cursor: isDisabled ? "not-allowed" : "pointer",
           fontWeight: 600,
@@ -543,7 +548,7 @@ function PatternChallenge({
               alignItems: "center",
               justifyContent: "center",
               zIndex: 10,
-              borderRadius: "10px",
+              borderRadius: "var(--radius-control)",
             }}
           >
             <div style={{ color: "var(--color-fathom)", fontWeight: 600, fontSize: "16px", textAlign: "center" }}>
@@ -563,14 +568,15 @@ function PatternChallenge({
               alignItems: "center",
               justifyContent: "center",
               zIndex: 10,
-              borderRadius: "10px",
+              borderRadius: "var(--radius-control)",
             }}
           >
-            <div style={{ color: "var(--color-pulse)", fontWeight: 600, marginBottom: "12px", fontSize: "14px", textAlign: "center" }}>
+            <div style={{ color: "var(--color-error-text)", fontWeight: 600, marginBottom: "12px", fontSize: "14px", textAlign: "center" }}>
               Incorrect pattern!
             </div>
             <button
               type="button"
+              className="btn-primary"
               disabled={submitting}
               onClick={() => {
                 setShowError(false);
@@ -582,7 +588,7 @@ function PatternChallenge({
                 background: "var(--color-vast)",
                 color: "var(--color-white)",
                 border: "none",
-                borderRadius: "100px",
+                borderRadius: "var(--radius-pill)",
                 opacity: submitting ? 0.5 : 1,
                 cursor: submitting ? "not-allowed" : "pointer",
                 fontWeight: 600,
@@ -601,7 +607,7 @@ function PatternChallenge({
             style={{
               width: "64px",
               height: "64px",
-              borderRadius: "10px",
+              borderRadius: "var(--radius-control)",
               background:
                 errorBlock === i
                   ? "var(--color-pulse)"
@@ -772,12 +778,12 @@ function MathChallenge({
             fontSize: "24px",
             padding: "12px",
             textAlign: "center",
-            borderRadius: "8px",
-            border: showError ? "1px solid var(--color-pulse)" : "1px solid var(--color-neutral-200)",
+            borderRadius: "var(--radius-control)",
+            border: showError ? "1px solid var(--color-error-border)" : "1px solid var(--color-neutral-200)",
             background: "var(--color-surface)",
             outline: "none",
             fontWeight: 600,
-            color: showError ? "var(--color-pulse)" : "var(--color-vast)",
+            color: showError ? "var(--color-error-text)" : "var(--color-vast)",
             animation: shake ? "shake 0.2s ease-in-out 0s 2" : "none",
             transition: "border 0.2s, color 0.2s",
           }}
@@ -787,7 +793,7 @@ function MathChallenge({
           Submit
         </button>
       </form>
-      <div style={{ marginTop: "16px", fontSize: "12px", color: showError ? "var(--color-pulse)" : "var(--color-neutral-400)", fontWeight: showError ? 600 : 400 }}>
+      <div style={{ marginTop: "16px", fontSize: "12px", color: showError ? "var(--color-error-text)" : "var(--color-neutral-400)", fontWeight: showError ? 600 : 400 }}>
         {showError ? "Incorrect! Progress reset." : "Press Enter to submit. A mistake resets progress."}
       </div>
     </div>
@@ -825,7 +831,7 @@ function ReflectionChallenge({
           width: "100%",
           height: "140px",
           padding: "12px",
-          borderRadius: "8px",
+          borderRadius: "var(--radius-control)",
           border: "1px solid var(--color-neutral-200)",
           background: "var(--color-surface)",
           color: "var(--color-vast)",
@@ -838,7 +844,7 @@ function ReflectionChallenge({
         }}
       />
 
-      <div style={{ marginTop: "12px", background: "var(--color-surface)", padding: "12px", borderRadius: "8px" }}>
+      <div style={{ marginTop: "12px", background: "var(--color-surface)", padding: "12px", borderRadius: "var(--radius-card)" }}>
         <div style={{ fontSize: "12px", color: "var(--color-neutral-600)", fontWeight: 600, marginBottom: "8px" }}>
           Requirements:
         </div>
@@ -862,7 +868,7 @@ function ReflectionChallenge({
           <li style={{ color: varietyOk ? "var(--color-fathom)" : "inherit", transition: "color 0.2s" }}>
             Use a variety of words (no spamming)
           </li>
-          <li style={{ color: noRepeats ? "var(--color-fathom)" : "var(--color-pulse)", transition: "color 0.2s" }}>
+          <li style={{ color: noRepeats ? "var(--color-fathom)" : "var(--color-error-text)", transition: "color 0.2s" }}>
             No repeated letters (e.g. "aaaa")
           </li>
         </ul>
@@ -870,6 +876,7 @@ function ReflectionChallenge({
 
       <button
         type="button"
+        className="btn-primary"
         disabled={isDisabled}
         onClick={handleSubmit}
         style={{
@@ -879,7 +886,7 @@ function ReflectionChallenge({
           padding: "10px",
           background: "var(--color-vast)",
           color: "var(--color-white)",
-          borderRadius: "100px",
+          borderRadius: "var(--radius-pill)",
           border: "none",
           cursor: isDisabled ? "not-allowed" : "pointer",
           fontWeight: 600,

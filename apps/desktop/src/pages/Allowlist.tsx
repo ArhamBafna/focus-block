@@ -49,16 +49,17 @@ export default function Allowlist() {
   };
 
   return (
-    <div style={{ padding: "32px 40px", maxWidth: "720px" }}>
+    <div style={{ padding: "var(--page-padding)", maxWidth: "var(--page-max-width)", margin: "0 auto" }}>
       {/* Header */}
       <div style={{ marginBottom: "28px" }}>
         <h1
           style={{
+            fontFamily: "var(--font-serif)",
             fontSize: "24px",
             fontWeight: 700,
             color: "var(--color-vast)",
             margin: 0,
-            letterSpacing: "-0.4px",
+            letterSpacing: "-0.3px",
           }}
         >
           Allowlist
@@ -83,8 +84,8 @@ export default function Allowlist() {
             padding: "10px 14px",
             fontSize: "14px",
             fontFamily: "var(--font-sans)",
-            border: error ? "1.5px solid #e05c5c" : "1.5px solid var(--color-lumen-dark)",
-            borderRadius: "10px",
+            border: error ? "1.5px solid var(--color-error-border)" : "1.5px solid var(--color-lumen-dark)",
+            borderRadius: "var(--radius-control)",
             background: "var(--color-surface)",
             color: "var(--color-vast)",
             outline: "none",
@@ -95,6 +96,7 @@ export default function Allowlist() {
         />
         <button
           type="submit"
+          className="btn-primary"
           style={{
             display: "flex",
             alignItems: "center",
@@ -106,10 +108,9 @@ export default function Allowlist() {
             background: "var(--color-vast)",
             color: "var(--color-lumen)",
             border: "none",
-            borderRadius: "10px",
+            borderRadius: "var(--radius-control)",
             cursor: "pointer",
             whiteSpace: "nowrap",
-            transition: "opacity 0.15s",
           }}
           onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.opacity = "0.85")}
           onMouseLeave={(e) => ((e.currentTarget as HTMLElement).style.opacity = "1")}
@@ -134,11 +135,11 @@ export default function Allowlist() {
           style={{
             marginBottom: "16px",
             padding: "10px 14px",
-            background: "var(--color-pulse-soft)",
-            border: "1px solid var(--color-pulse)",
-            borderRadius: "8px",
+            background: "var(--color-error-bg)",
+            border: "1px solid var(--color-error-border)",
+            borderRadius: "var(--radius-control)",
             fontSize: "13px",
-            color: "var(--color-pulse)",
+            color: "var(--color-error-text)",
           }}
         >
           {error}
@@ -157,13 +158,15 @@ export default function Allowlist() {
               padding: "12px 16px",
               background: "var(--color-surface)",
               border: "1px solid var(--color-lumen-dark)",
-              borderRadius: "10px",
+              borderRadius: "var(--radius-card)",
             }}
           >
             <span style={{ fontSize: "14px", fontWeight: 500, color: "var(--color-vast)" }}>
               {d.domain}
             </span>
             <button
+              type="button"
+              className="btn-icon-danger"
               aria-label={`Remove ${d.domain}`}
               title={
                 sessionActive
@@ -185,17 +188,13 @@ export default function Allowlist() {
                 border: "none",
                 cursor: sessionActive ? "not-allowed" : "pointer",
                 padding: "4px",
-                borderRadius: "6px",
-                color: "var(--color-neutral-400)",
+                borderRadius: "var(--radius-control)",
                 display: "flex",
                 alignItems: "center",
                 opacity: sessionActive ? 0.45 : 1,
-                transition: "color 0.15s",
               }}
-              onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.color = "#e05c5c")}
-              onMouseLeave={(e) => ((e.currentTarget as HTMLElement).style.color = "var(--color-neutral-400)")}
             >
-              <Trash size={16} />
+              <Trash size={16} weight="bold" />
             </button>
           </div>
         ))}

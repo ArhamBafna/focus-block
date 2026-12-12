@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
+import { CheckCircle, SpinnerGap, WarningCircle } from "@phosphor-icons/react";
 
 import { ipc, AppSettings, APP_VERSION } from "../lib/ipc";
 
@@ -15,7 +16,7 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: () => void 
         alignItems: "center",
         width: "44px",
         height: "24px",
-        borderRadius: "100px",
+        borderRadius: "var(--radius-pill)",
         background: checked ? "var(--color-fathom)" : "var(--color-neutral-200)",
         border: "none",
         cursor: "pointer",
@@ -29,8 +30,8 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: () => void 
           display: "block",
           width: "18px",
           height: "18px",
-          borderRadius: "50%",
-          background: "#fff",
+          borderRadius: "var(--radius-pill)",
+          background: "var(--color-surface)",
           boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
           transform: checked ? "translateX(23px)" : "translateX(3px)",
           transition: "transform 0.2s ease",
@@ -64,7 +65,7 @@ function SettingRow({
         padding: "12px 14px",
         background: "var(--color-surface)",
         border: "1px solid var(--color-lumen-dark)",
-        borderRadius: "10px",
+        borderRadius: "var(--radius-card)",
       }}
     >
       <div style={{ flex: 1, minWidth: 0 }}>
@@ -154,10 +155,10 @@ export default function Settings() {
   };
 
   return (
-    <div style={{ padding: "20px 20px", maxWidth: "380px" }}>
+    <div style={{ padding: "var(--page-padding)", maxWidth: "var(--page-max-width)" }}>
       {/* Header */}
       <div style={{ marginBottom: "16px" }}>
-        <h1 style={{ fontSize: "18px", fontWeight: 700, color: "var(--color-vast)", margin: 0, letterSpacing: "-0.3px" }}>
+        <h1 style={{ fontFamily: "var(--font-serif)", fontSize: "22px", fontWeight: 700, color: "var(--color-vast)", margin: 0, letterSpacing: "-0.3px" }}>
           Settings
         </h1>
         <p style={{ margin: "4px 0 0", fontSize: "12px", color: "var(--color-neutral-500)" }}>
@@ -174,9 +175,10 @@ export default function Settings() {
               role="alert"
               style={{
                 padding: "9px 10px",
-                borderRadius: "8px",
-                background: "var(--color-pulse-soft)",
-                color: "var(--color-pulse)",
+                borderRadius: "var(--radius-control)",
+                background: "var(--color-error-bg)",
+                border: "1px solid var(--color-error-border)",
+                color: "var(--color-error-text)",
                 fontSize: "12px",
                 lineHeight: 1.35,
               }}
@@ -195,7 +197,7 @@ export default function Settings() {
                 style={{
                   width: "100%",
                   padding: "6px 10px",
-                  borderRadius: "8px",
+                  borderRadius: "var(--radius-control)",
                   border: "1px solid var(--color-neutral-200)",
                   background: "var(--color-surface)",
                   color: "var(--color-vast)",
@@ -252,7 +254,7 @@ export default function Settings() {
                     onChange={changeCountdownDuration}
                     style={{
                       padding: "6px 10px",
-                      borderRadius: "8px",
+                      borderRadius: "var(--radius-control)",
                       border: "1px solid var(--color-neutral-200)",
                       background: "var(--color-surface)",
                       color: "var(--color-vast)",
@@ -289,7 +291,7 @@ export default function Settings() {
               padding: "12px 14px",
               background: "var(--color-neutral-50)",
               border: "1px solid var(--color-lumen-dark)",
-              borderRadius: "10px",
+              borderRadius: "var(--radius-card)",
               fontSize: "11px",
               color: "var(--color-neutral-500)",
               lineHeight: 1.6,
@@ -305,11 +307,19 @@ export default function Settings() {
                   display: "inline-flex",
                   alignItems: "center",
                   gap: "5px",
-                  color: desktopConnected === true ? "var(--color-fathom)" : desktopConnected === false ? "var(--color-glow)" : "var(--color-neutral-400)",
+                  color: desktopConnected === true ? "var(--color-success-text)" : desktopConnected === false ? "var(--color-warning-text)" : "var(--color-neutral-400)",
                   fontWeight: 500,
                 }}
               >
-                <span>{desktopConnected === true ? "●" : desktopConnected === false ? "○" : "◌"}</span>
+                <span style={{ display: "inline-flex", alignItems: "center" }}>
+                  {desktopConnected === true ? (
+                    <CheckCircle size={13} weight="bold" color="var(--color-success-icon)" />
+                  ) : desktopConnected === false ? (
+                    <WarningCircle size={13} weight="bold" color="var(--color-warning-icon)" />
+                  ) : (
+                    <SpinnerGap size={13} weight="bold" className="animate-spin" color="var(--color-neutral-400)" />
+                  )}
+                </span>
                 <span>{desktopConnected === true ? "Desktop connected" : desktopConnected === false ? "Desktop not running" : "Checking…"}</span>
               </span>
             </div>

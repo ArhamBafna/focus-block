@@ -96,7 +96,7 @@ export function AppBlockedModal({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 8 }}
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            className="relative w-full max-w-md rounded-2xl p-7 flex flex-col items-center text-center overflow-hidden"
+            className="relative w-full max-w-md rounded-[var(--radius-card)] p-7 flex flex-col items-center text-center overflow-hidden"
             style={{
               backgroundColor: "var(--color-lumen)",
               border: "1px solid var(--color-border)",
@@ -108,27 +108,27 @@ export function AppBlockedModal({
               type="button"
               onClick={onDismiss}
               aria-label="Close alert"
-              className="absolute top-4 right-4 p-2 rounded-full cursor-pointer transition-colors bg-[var(--color-neutral-50)] hover:bg-[var(--color-lumen-dark)] text-[var(--color-neutral-600)] hover:text-[var(--color-vast)] border border-[var(--color-border)]"
+              className="btn-icon absolute top-4 right-4 p-2 rounded-[var(--radius-pill)] cursor-pointer transition-colors bg-[var(--color-neutral-50)] hover:bg-[var(--color-lumen-dark)] text-[var(--color-neutral-600)] hover:text-[var(--color-vast)] border border-[var(--color-border)]"
             >
-              <X size={18} />
+              <X size={18} weight="bold" />
             </button>
 
             {/* Icon Header */}
             <div
-              className="w-16 h-16 rounded-2xl flex items-center justify-center mb-5"
+              className="w-16 h-16 rounded-[var(--radius-card)] flex items-center justify-center mb-5"
               style={{
                 backgroundColor: "var(--color-accent-50)",
                 border: "1px solid var(--color-accent-100)",
               }}
             >
-              <ShieldSlash size={32} weight="duotone" color="var(--color-fathom)" />
+              <ShieldSlash size={32} weight="bold" color="var(--color-fathom)" />
             </div>
 
             {/* Title & App Name */}
             <h2
               id="blocked-modal-title"
-              className="text-2xl font-semibold tracking-tight mb-2"
-              style={{ color: "var(--color-vast)" }}
+              className="text-2xl font-bold tracking-tight mb-2"
+              style={{ color: "var(--color-vast)", fontFamily: "var(--font-serif)" }}
             >
               {appName} Blocked
             </h2>
@@ -164,7 +164,7 @@ export function AppBlockedModal({
                 ref={primaryButtonRef}
                 type="button"
                 onClick={onBackToFocus}
-                className="w-full py-3 px-5 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors bg-[var(--color-fathom)] hover:bg-[var(--color-accent-700)] text-[var(--color-lumen)]"
+                className="btn-primary w-full py-3 px-5 rounded-[var(--radius-pill)] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors bg-[var(--color-fathom)] hover:bg-[var(--color-accent-700)] text-[var(--color-lumen)]"
                 style={{
                   boxShadow: "0 2px 8px rgba(26, 26, 26, 0.12)",
                 }}

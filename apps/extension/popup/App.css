@@ -13,12 +13,28 @@
   --color-vast: #1a1a1a;         /* primary text / dark bg */
   --color-dawn: #f0d7ff;         /* primary accent (purple-ish) */
   --color-fathom: #034f46;       /* secondary accent (teal) */
-  --color-glow: #ffa946;         /* tertiary accent (orange) */
+  --color-glow: #ffa946;         /* tertiary decorative accent (orange; avoid as text on light surfaces) */
   --color-pulse: #7f1c34;        /* destructive / error accent */
   --color-pulse-soft: #f8e4e4;   /* destructive / error surface */
   --color-glow-soft: #fff1dc;    /* warning surface */
-  --color-text-disabled: #7f8f89;
+  --color-text-disabled: #687872;
   --color-white: #ffffff;
+
+  /* ── Semantic status tokens (>= 4.5:1 contrast on paired surfaces) ── */
+  --color-warning-text: #754e00;
+  --color-warning-bg: #fff1dc;
+  --color-warning-border: #8c5d00;
+  --color-warning-icon: #754e00;
+
+  --color-error-text: #7f1c34;
+  --color-error-bg: #f8e4e4;
+  --color-error-border: #b83232;
+  --color-error-icon: #7f1c34;
+
+  --color-success-text: #026b40;
+  --color-success-bg: #ecfdf3;
+  --color-success-border: #216e4f;
+  --color-success-icon: #026b40;
 
   /* ── Map to semantic names ── */
   --color-background: var(--color-lumen);
@@ -33,7 +49,7 @@
   --color-neutral-100: #e4e4d0;
   --color-neutral-200: #ccccbb;
   --color-neutral-300: #aaa;
-  --color-neutral-400: #4e7d6b;
+  --color-neutral-400: #426d5d;
   --color-neutral-500: #3c6556;
   --color-neutral-600: #2d5145;
   --color-neutral-700: #244139;
@@ -70,8 +86,16 @@
 
   /* ── Typography ── */
   --font-sans: "Figtree", Arial, system-ui, sans-serif;
+  --font-serif: "EB Garamond", Georgia, serif;
+
+  /* ── Layout scale ── */
+  --page-max-width: 380px;
+  --page-padding: 20px;
 
   /* ── Radii ── */
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-pill: 9999px;
   --radius-sm: 4px;
   --radius-md: 10px;
   --radius-lg: 14px;
@@ -152,22 +176,46 @@
   color: var(--color-vast);
 }
 
-/* Shared interactive feedback for every popup button. */
-button {
-  transition: transform 150ms cubic-bezier(0.25, 1, 0.5, 1), background-color 150ms cubic-bezier(0.25, 1, 0.5, 1), border-color 150ms cubic-bezier(0.25, 1, 0.5, 1), color 150ms cubic-bezier(0.25, 1, 0.5, 1), opacity 150ms cubic-bezier(0.25, 1, 0.5, 1) !important;
-}
-
-button:not(:disabled):hover {
-  transform: translateY(-1px) scale(1.015);
-}
-
-button:not(:disabled):active {
-  transform: translateY(0) scale(0.98);
-}
-
+/* Shared interaction feedback for primary action buttons only (never switches or icon buttons). */
 button:focus-visible {
   outline: 2px solid var(--color-fathom);
   outline-offset: 2px;
+}
+
+.btn-primary {
+  transition:
+    transform 150ms cubic-bezier(0.25, 1, 0.5, 1),
+    background-color 150ms cubic-bezier(0.25, 1, 0.5, 1),
+    border-color 150ms cubic-bezier(0.25, 1, 0.5, 1),
+    color 150ms cubic-bezier(0.25, 1, 0.5, 1),
+    opacity 150ms cubic-bezier(0.25, 1, 0.5, 1),
+    box-shadow 150ms cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+.btn-primary:not(:disabled):hover {
+  transform: translateY(-1px) scale(1.015);
+}
+
+.btn-primary:not(:disabled):active {
+  transform: translateY(0) scale(0.98);
+}
+
+.btn-icon {
+  color: var(--color-neutral-400);
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+.btn-icon:not(:disabled):hover {
+  color: var(--color-vast);
+}
+
+.btn-icon-danger {
+  color: var(--color-neutral-400);
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+.btn-icon-danger:not(:disabled):hover {
+  color: var(--color-error-text);
 }
 
 .confirm-backdrop {

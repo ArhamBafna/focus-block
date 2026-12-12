@@ -1,4 +1,7 @@
 import { useState, useEffect } from "react";
+import { CheckCircle } from "@phosphor-icons/react/CheckCircle";
+import { SpinnerGap } from "@phosphor-icons/react/SpinnerGap";
+import { WarningCircle } from "@phosphor-icons/react/WarningCircle";
 import { ipc, AppSettings, ExtensionBridgeStatus } from "../lib/ipc";
 
 function Toggle({
@@ -26,7 +29,7 @@ function Toggle({
         alignItems: "center",
         width: "44px",
         height: "24px",
-        borderRadius: "100px",
+        borderRadius: "var(--radius-pill)",
         background: checked ? "var(--color-fathom)" : "var(--color-neutral-200)",
         border: "none",
         cursor: disabled ? "not-allowed" : "pointer",
@@ -41,8 +44,8 @@ function Toggle({
           display: "block",
           width: "18px",
           height: "18px",
-          borderRadius: "50%",
-          background: "#fff",
+          borderRadius: "var(--radius-pill)",
+          background: "var(--color-surface)",
           boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
           transform: checked ? "translateX(23px)" : "translateX(3px)",
           transition: "transform 0.2s ease",
@@ -71,7 +74,7 @@ function SettingRow({
         padding: "12px 14px",
         background: "var(--color-surface)",
         border: "1px solid var(--color-lumen-dark)",
-        borderRadius: "10px",
+        borderRadius: "var(--radius-card)",
       }}
     >
       <div style={{ flex: 1, minWidth: 0 }}>
@@ -169,10 +172,10 @@ export default function Settings() {
   };
 
   return (
-    <div style={{ padding: "20px", maxWidth: "380px" }}>
+    <div style={{ padding: "var(--page-padding)", maxWidth: "var(--page-max-width)", margin: "0 auto" }}>
       {/* Header */}
       <div style={{ marginBottom: "16px" }}>
-        <h1 style={{ fontSize: "18px", fontWeight: 700, color: "var(--color-vast)", margin: 0, letterSpacing: "-0.3px" }}>
+        <h1 style={{ fontFamily: "var(--font-serif)", fontSize: "24px", fontWeight: 700, color: "var(--color-vast)", margin: 0, letterSpacing: "-0.3px" }}>
           Settings
         </h1>
         <p style={{ margin: "4px 0 0", fontSize: "12px", color: "var(--color-neutral-500)" }}>
@@ -186,11 +189,11 @@ export default function Settings() {
             role="alert"
             style={{
               padding: "10px 12px",
-              background: "var(--color-pulse-soft)",
-              border: "1px solid var(--color-pulse)",
-              borderRadius: "8px",
+              background: "var(--color-error-bg)",
+              border: "1px solid var(--color-error-border)",
+              borderRadius: "var(--radius-control)",
               fontSize: "12px",
-              color: "var(--color-pulse)",
+              color: "var(--color-error-text)",
               marginBottom: "12px",
             }}
           >
@@ -238,7 +241,7 @@ export default function Settings() {
             }
           />
           {saveError && (
-            <div role="alert" style={{ padding: "8px 12px", background: "var(--color-pulse-soft)", border: "1px solid var(--color-pulse)", borderRadius: "8px", fontSize: "12px", color: "var(--color-pulse)" }}>
+            <div role="alert" style={{ padding: "8px 12px", background: "var(--color-error-bg)", border: "1px solid var(--color-error-border)", borderRadius: "var(--radius-control)", fontSize: "12px", color: "var(--color-error-text)" }}>
               {saveError}
             </div>
           )}
@@ -252,7 +255,7 @@ export default function Settings() {
           padding: "10px 14px",
           background: "var(--color-neutral-50)",
           border: "1px solid var(--color-lumen-dark)",
-          borderRadius: "10px",
+          borderRadius: "var(--radius-card)",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
@@ -262,17 +265,24 @@ export default function Settings() {
         <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px" }}>
           <span
             style={{
-              color: bridgeLoading ? "var(--color-neutral-400)" : bridgeStatus?.linked ? "var(--color-fathom)" : "var(--color-glow)",
-              fontSize: "13px",
+              display: "inline-flex",
+              alignItems: "center",
+              color: bridgeLoading ? "var(--color-neutral-400)" : bridgeStatus?.linked ? "var(--color-success-icon)" : "var(--color-warning-icon)",
               lineHeight: 1,
             }}
           >
-            {bridgeLoading ? "◌" : bridgeStatus?.linked ? "●" : "○"}
+            {bridgeLoading ? (
+              <SpinnerGap size={14} weight="bold" className="animate-spin" />
+            ) : bridgeStatus?.linked ? (
+              <CheckCircle size={14} weight="bold" />
+            ) : (
+              <WarningCircle size={14} weight="bold" />
+            )}
           </span>
           <span
             style={{
               fontWeight: 500,
-              color: bridgeLoading ? "var(--color-neutral-500)" : bridgeStatus?.linked ? "var(--color-neutral-700)" : "var(--color-neutral-600)",
+              color: bridgeLoading ? "var(--color-neutral-500)" : bridgeStatus?.linked ? "var(--color-success-text)" : "var(--color-warning-text)",
             }}
           >
             {bridgeLoading ? "Checking extension link…" : bridgeStatus?.linked ? "Extension linked" : "Extension not linked"}
@@ -286,8 +296,8 @@ export default function Settings() {
             style={{
               background: "var(--color-surface)",
               border: "1px solid var(--color-neutral-200)",
-              borderRadius: "6px",
-              padding: "3px 10px",
+              borderRadius: "var(--radius-control)",
+              padding: "4px 10px",
               fontSize: "11px",
               fontWeight: 600,
               color: "var(--color-vast)",
@@ -305,11 +315,11 @@ export default function Settings() {
           style={{
             marginTop: "8px",
             padding: "8px 12px",
-            background: "var(--color-pulse-soft)",
-            border: "1px solid var(--color-pulse)",
-            borderRadius: "8px",
+            background: "var(--color-error-bg)",
+            border: "1px solid var(--color-error-border)",
+            borderRadius: "var(--radius-control)",
             fontSize: "11px",
-            color: "var(--color-pulse)",
+            color: "var(--color-error-text)",
           }}
         >
           {repairError}

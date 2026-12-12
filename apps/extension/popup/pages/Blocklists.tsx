@@ -38,12 +38,13 @@ export default function Blocklists() {
   };
 
   return (
-    <div style={{ padding: "20px 20px", maxWidth: "380px" }}>
+    <div style={{ padding: "var(--page-padding)", maxWidth: "var(--page-max-width)" }}>
       {/* Header */}
       <div style={{ marginBottom: "16px" }}>
         <h1
           style={{
-            fontSize: "18px",
+            fontFamily: "var(--font-serif)",
+            fontSize: "22px",
             fontWeight: 700,
             color: "var(--color-vast)",
             margin: 0,
@@ -72,8 +73,8 @@ export default function Blocklists() {
             padding: "8px 12px",
             fontSize: "13px",
             fontFamily: "var(--font-sans)",
-            border: error ? "1.5px solid #e05c5c" : "1.5px solid var(--color-lumen-dark)",
-            borderRadius: "8px",
+            border: error ? "1.5px solid var(--color-error-border)" : "1.5px solid var(--color-lumen-dark)",
+            borderRadius: "var(--radius-control)",
             background: "var(--color-surface)",
             color: "var(--color-vast)",
             outline: "none",
@@ -84,6 +85,7 @@ export default function Blocklists() {
         />
         <button
           type="submit"
+          className="btn-primary"
           style={{
             display: "flex",
             alignItems: "center",
@@ -95,10 +97,9 @@ export default function Blocklists() {
             background: "var(--color-vast)",
             color: "var(--color-lumen)",
             border: "none",
-            borderRadius: "8px",
+            borderRadius: "var(--radius-control)",
             cursor: "pointer",
             whiteSpace: "nowrap",
-            transition: "opacity 0.15s",
           }}
           onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.opacity = "0.85")}
           onMouseLeave={(e) => ((e.currentTarget as HTMLElement).style.opacity = "1")}
@@ -114,11 +115,11 @@ export default function Blocklists() {
           style={{
             marginBottom: "12px",
             padding: "8px 12px",
-            background: "#fff0f0",
-            border: "1px solid #f8d0d0",
-            borderRadius: "8px",
+            background: "var(--color-error-bg)",
+            border: "1px solid var(--color-error-border)",
+            borderRadius: "var(--radius-control)",
             fontSize: "12px",
-            color: "var(--color-pulse)",
+            color: "var(--color-error-text)",
           }}
         >
           {error}
@@ -137,13 +138,15 @@ export default function Blocklists() {
               padding: "10px 12px",
               background: "var(--color-surface)",
               border: "1px solid var(--color-lumen-dark)",
-              borderRadius: "8px",
+              borderRadius: "var(--radius-card)",
             }}
           >
             <span style={{ fontSize: "13px", fontWeight: 500, color: "var(--color-vast)" }}>
               {d.domain}
             </span>
             <button
+              type="button"
+              className="btn-icon-danger"
               onClick={async () => {
                 setError(null);
                 try {
@@ -157,17 +160,13 @@ export default function Blocklists() {
                 background: "none",
                 border: "none",
                 cursor: "pointer",
-                padding: "3px",
-                borderRadius: "5px",
-                color: "var(--color-neutral-400)",
+                padding: "4px",
+                borderRadius: "var(--radius-control)",
                 display: "flex",
                 alignItems: "center",
-                transition: "color 0.15s",
               }}
-              onMouseEnter={(e) => ((e.currentTarget as HTMLElement).style.color = "#e05c5c")}
-              onMouseLeave={(e) => ((e.currentTarget as HTMLElement).style.color = "var(--color-neutral-400)")}
             >
-              <Trash size={14} />
+              <Trash size={14} weight="bold" />
             </button>
           </div>
         ))}

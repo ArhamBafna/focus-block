@@ -8,14 +8,14 @@ function formatDuration(sec: number) {
 }
 
 function statusColor(status: string) {
-  if (status === "completed") return "#027a48";
+  if (status === "completed") return "var(--color-success-text)";
   if (status === "active") return "var(--color-fathom)";
   return "var(--color-neutral-500)";
 }
 
 function statusBg(status: string) {
-  if (status === "completed") return "#ecfdf3";
-  if (status === "active") return "#e6f5f3";
+  if (status === "completed") return "var(--color-success-bg)";
+  if (status === "active") return "var(--color-accent-50)";
   return "var(--color-neutral-50)";
 }
 
@@ -41,13 +41,14 @@ export default function History() {
   }
 
   return (
-    <div style={{ padding: "20px 20px", maxWidth: "380px" }}>
+    <div style={{ padding: "var(--page-padding)", maxWidth: "var(--page-max-width)" }}>
       {/* Header */}
       <div style={{ marginBottom: "16px" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
           <h1
             style={{
-              fontSize: "18px",
+              fontFamily: "var(--font-serif)",
+              fontSize: "22px",
               fontWeight: 700,
               color: "var(--color-vast)",
               margin: 0,
@@ -61,23 +62,23 @@ export default function History() {
             onClick={() => setShowClearConfirm(true)}
             onMouseEnter={(event) => {
               if (!event.currentTarget.disabled) {
-                event.currentTarget.style.background = "var(--color-pulse-soft)";
-                event.currentTarget.style.color = "var(--color-pulse)";
-                event.currentTarget.style.borderColor = "var(--color-pulse)";
+                event.currentTarget.style.background = "var(--color-error-bg)";
+                event.currentTarget.style.color = "var(--color-error-text)";
+                event.currentTarget.style.borderColor = "var(--color-error-border)";
               }
             }}
             onMouseLeave={(event) => {
               event.currentTarget.style.background = "transparent";
-              event.currentTarget.style.color = sessions.length === 0 ? "var(--color-text-disabled)" : "var(--color-pulse)";
-              event.currentTarget.style.borderColor = sessions.length === 0 ? "var(--color-lumen-dark)" : "var(--color-pulse)";
+              event.currentTarget.style.color = sessions.length === 0 ? "var(--color-text-disabled)" : "var(--color-error-text)";
+              event.currentTarget.style.borderColor = sessions.length === 0 ? "var(--color-lumen-dark)" : "var(--color-error-border)";
             }}
             disabled={isClearing || sessions.length === 0}
             style={{
-              border: "1px solid var(--color-pulse)",
+              border: "1px solid var(--color-error-border)",
               background: "transparent",
-              color: sessions.length === 0 ? "var(--color-text-disabled)" : "var(--color-pulse)",
-              borderRadius: "7px",
-              padding: "5px 9px",
+              color: sessions.length === 0 ? "var(--color-text-disabled)" : "var(--color-error-text)",
+              borderRadius: "var(--radius-control)",
+              padding: "6px 10px",
               fontSize: "11px",
               fontWeight: 600,
               cursor: sessions.length === 0 ? "not-allowed" : "pointer",
@@ -103,7 +104,7 @@ export default function History() {
               padding: "10px 12px",
               background: "var(--color-surface)",
               border: "1px solid var(--color-lumen-dark)",
-              borderRadius: "8px",
+              borderRadius: "var(--radius-card)",
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
@@ -111,7 +112,7 @@ export default function History() {
                 style={{
                   width: "30px",
                   height: "30px",
-                  borderRadius: "7px",
+                  borderRadius: "var(--radius-control)",
                   background: statusBg(s.status),
                   display: "flex",
                   alignItems: "center",
@@ -119,7 +120,7 @@ export default function History() {
                   flexShrink: 0,
                 }}
               >
-                <ClockCounterClockwise size={14} color={statusColor(s.status)} />
+                <ClockCounterClockwise size={14} weight="bold" color={statusColor(s.status)} />
               </div>
               <div>
                 <div style={{ fontSize: "13px", fontWeight: 600, color: "var(--color-vast)", textTransform: "capitalize" }}>
@@ -141,7 +142,7 @@ export default function History() {
                 style={{
                   display: "inline-block",
                   padding: "2px 8px",
-                  borderRadius: "100px",
+                  borderRadius: "var(--radius-pill)",
                   fontSize: "11px",
                   fontWeight: 600,
                   color: statusColor(s.status),
@@ -175,12 +176,12 @@ export default function History() {
 
       {showClearConfirm && (
         <div className="confirm-backdrop" role="presentation" onClick={() => setShowClearConfirm(false)} style={{ position: "fixed", inset: 0, zIndex: 10, display: "flex", alignItems: "center", justifyContent: "center", padding: "20px", background: "rgba(26, 26, 26, 0.32)" }}>
-          <div className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="clear-history-title" onClick={(event) => event.stopPropagation()} style={{ width: "min(100%, 320px)", padding: "20px", background: "var(--color-lumen)", border: "none", borderRadius: "12px", boxShadow: "0 18px 50px rgba(26, 26, 26, 0.18)" }}>
-            <h2 id="clear-history-title" style={{ margin: 0, color: "var(--color-vast)", fontSize: "16px" }}>Clear session history?</h2>
+          <div className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="clear-history-title" onClick={(event) => event.stopPropagation()} style={{ width: "min(100%, 320px)", padding: "20px", background: "var(--color-lumen)", border: "none", borderRadius: "var(--radius-card)", boxShadow: "0 18px 50px rgba(26, 26, 26, 0.18)" }}>
+            <h2 id="clear-history-title" style={{ margin: 0, fontFamily: "var(--font-serif)", color: "var(--color-vast)", fontSize: "18px" }}>Clear session history?</h2>
             <p style={{ margin: "8px 0 18px", color: "var(--color-neutral-500)", fontSize: "12px", lineHeight: 1.5 }}>This deletes all saved past sessions. Active session stays safe.</p>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: "7px" }}>
-              <button type="button" onClick={() => setShowClearConfirm(false)} style={{ border: "1px solid var(--color-lumen-dark)", background: "transparent", color: "var(--color-vast)", borderRadius: "7px", padding: "7px 11px", fontSize: "11px", fontWeight: 600, cursor: "pointer" }}>Cancel</button>
-              <button type="button" onClick={() => { setShowClearConfirm(false); void handleClearHistory(); }} style={{ border: "1px solid var(--color-pulse)", background: "var(--color-pulse)", color: "#ffffff", borderRadius: "7px", padding: "7px 11px", fontSize: "11px", fontWeight: 600, cursor: "pointer" }}>Clear history</button>
+              <button type="button" onClick={() => setShowClearConfirm(false)} style={{ border: "1px solid var(--color-lumen-dark)", background: "transparent", color: "var(--color-vast)", borderRadius: "var(--radius-control)", padding: "7px 11px", fontSize: "11px", fontWeight: 600, cursor: "pointer" }}>Cancel</button>
+              <button type="button" className="btn-primary" onClick={() => { setShowClearConfirm(false); void handleClearHistory(); }} style={{ border: "1px solid var(--color-pulse)", background: "var(--color-pulse)", color: "var(--color-white)", borderRadius: "var(--radius-pill)", padding: "7px 12px", fontSize: "11px", fontWeight: 600, cursor: "pointer" }}>Clear history</button>
             </div>
           </div>
         </div>

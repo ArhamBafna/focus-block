@@ -11,7 +11,7 @@
  * Run: node scripts/assemble.js
  */
 
-import { cpSync, mkdirSync, copyFileSync, readdirSync, statSync } from "fs";
+import { cpSync, mkdirSync, copyFileSync, readdirSync, readFileSync, statSync, writeFileSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 
@@ -32,12 +32,23 @@ function copyDir(src, dest) {
   }
 }
 
+function writeBlockedTokensCss() {
+  const appCss = readFileSync(join(root, "popup", "App.css"), "utf8");
+  const themeMatch = appCss.match(/@theme\s*\{([\s\S]*?)\n\}/);
+  if (!themeMatch) {
+    throw new Error("Could not find @theme block in popup/App.css");
+  }
+  const tokensCss = `/* Generated from popup/App.css during assembly. */\n:root {${themeMatch[1]}\n}\n`;
+  writeFileSync(join(dist, "blocked", "tokens.css"), tokensCss, "utf8");
+}
+
 // 1. Copy manifest.json to dist root
 copyFileSync(join(root, "manifest.json"), join(dist, "manifest.json"));
 console.log("✓ manifest.json");
 
-// 2. Copy blocked/ page
+// 2. Copy blocked/ page and emit shared tokens.css from popup/App.css
 copyDir(join(root, "blocked"), join(dist, "blocked"));
+writeBlockedTokensCss();
 console.log("✓ blocked/");
 
 // 3. Copy icons/
