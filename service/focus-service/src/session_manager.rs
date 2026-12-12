@@ -409,6 +409,16 @@ impl SessionManager {
                 if let Err(message) = validate_schedule(&schedule, &schedules) {
                     return IpcResponse::Err { message };
                 }
+                // A schedule that is already inside its window would take over
+                // on the next tick, ending the running session with no stop
+                // challenge. The extension refuses the same case (issue #96).
+                if self.active_session.is_some()
+                    && schedule_is_active_at(&schedule, &chrono::Local::now()).is_some()
+                {
+                    return IpcResponse::Err {
+                        message: "Cannot create an immediately active schedule while a focus session is running. Stop the session first.".into(),
+                    };
+                }
                 match self.store.create_schedule(&schedule) {
                     Ok(()) => {
                         let now_utc = self.now_utc();
@@ -902,6 +912,25 @@ impl SessionManager {
         stop_challenge_lockdown: bool,
         stop_challenge_focus: bool,
     ) -> IpcResponse {
+        // ADR 0002 clause 5: the challenge in force is the one the session
+        // started with. Changing it mid-session is itself a loosening action.
+        if self.active_session.is_some() {
+            let current_lockdown = match self.store.get_setting_bool("stop_challenge_lockdown") {
+                Ok(v) => v,
+                Err(e) => return store_error(e),
+            };
+            let current_focus = match self.store.get_setting_bool("stop_challenge_focus") {
+                Ok(v) => v,
+                Err(e) => return store_error(e),
+            };
+            if stop_challenge_lockdown != current_lockdown || stop_challenge_focus != current_focus
+            {
+                return IpcResponse::Err {
+                    message: "Cannot change stop challenge settings while a focus session is active. Stop the session first.".into(),
+                };
+            }
+        }
+
         let bool_str = |v: bool| if v { "true" } else { "false" };
         if let Err(e) = self
             .store
@@ -2761,6 +2790,49 @@ mod tests {
     }
 
     #[test]
+    fn creating_an_immediately_active_schedule_is_refused_mid_session() {
+        let db = TempDb::new();
+        let store = db.open();
+        let (fake, _log) = FakeEnforcer::new(EnforcementMode::KernelEvents);
+        let mut manager = SessionManager::with_enforcement(store, Box::new(fake)).expect("manager");
+        let (_started, pass) = start_with_pass(&mut manager, focus_core::SessionMode::Lockdown, 25);
+
+        // A window that covers today would take over on the next tick and end
+        // the running session without a stop challenge.
+        let always_on = Schedule {
+            id: "sched-now".into(),
+            start_time: "00:00".into(),
+            end_time: "23:59".into(),
+            mode: focus_core::SessionMode::Blocklist,
+            days_of_week: vec![0, 1, 2, 3, 4, 5, 6],
+            ends_on: None,
+        };
+        match manager.handle_request(IpcRequest::CreateSchedule {
+            schedule: always_on.clone(),
+        }) {
+            IpcResponse::Err { message } => assert!(
+                message.contains("immediately active schedule"),
+                "{message}"
+            ),
+            other => panic!("expected refusal, got {other:?}"),
+        }
+        assert!(manager.store.list_schedules().unwrap().is_empty());
+        assert!(manager.active_session.is_some());
+
+        // After the session ends the same schedule is allowed again.
+        assert!(matches!(
+            manager.handle_request(IpcRequest::StopSession { pass }),
+            IpcResponse::Ok { .. }
+        ));
+        assert!(matches!(
+            manager.handle_request(IpcRequest::CreateSchedule {
+                schedule: always_on
+            }),
+            IpcResponse::Ok { .. }
+        ));
+    }
+
+    #[test]
     fn temporary_allow_enforces_cap_wait_reason_and_duration_bounds() {
         let db = TempDb::new();
         let store = db.open();
@@ -3087,6 +3159,47 @@ mod tests {
                 stop_challenge_focus: true,
             }
         );
+    }
+
+    #[test]
+    fn challenge_settings_are_frozen_while_a_session_runs() {
+        let db = TempDb::new();
+        let store = db.open();
+        let (fake, _log) = FakeEnforcer::new(EnforcementMode::KernelEvents);
+        let mut manager = SessionManager::with_enforcement(store, Box::new(fake)).expect("manager");
+
+        let (_started, pass) = start_with_pass(&mut manager, focus_core::SessionMode::Lockdown, 25);
+        assert!(pass.is_some());
+
+        // Disabling the challenge mid-session would make the pass pointless.
+        let refused = manager.handle_request(IpcRequest::UpdateSettings {
+            os_allowlist_enabled: true,
+            stop_challenge_lockdown: false,
+            stop_challenge_focus: false,
+        });
+        match refused {
+            IpcResponse::Err { message } => assert!(
+                message.contains("Cannot change stop challenge settings"),
+                "{message}"
+            ),
+            other => panic!("expected refusal, got {other:?}"),
+        }
+
+        // A settings write that leaves both challenge switches alone is fine.
+        let non_challenge = manager.handle_request(IpcRequest::UpdateSettings {
+            os_allowlist_enabled: false,
+            stop_challenge_lockdown: true,
+            stop_challenge_focus: false,
+        });
+        assert!(matches!(non_challenge, IpcResponse::Ok { .. }));
+
+        // The session still refuses a tokenless stop, so the frozen setting held.
+        let tokenless = manager.handle_request(IpcRequest::StopSession { pass: None });
+        assert!(matches!(tokenless, IpcResponse::Err { .. }));
+        assert!(manager.active_session.is_some());
+
+        let stopped = manager.handle_request(IpcRequest::StopSession { pass });
+        assert!(matches!(stopped, IpcResponse::Ok { .. }));
     }
 
     fn runtime_block_on<F: std::future::Future>(future: F) -> F::Output {
