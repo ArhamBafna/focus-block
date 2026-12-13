@@ -3340,6 +3340,20 @@ mod tests {
             &now_local
         ));
 
+        let at_session_end = Schedule {
+            id: "sched-exact-end".into(),
+            start_time: "11:00".into(),
+            end_time: "12:00".into(),
+            mode: focus_core::SessionMode::Blocklist,
+            days_of_week: vec![0, 1, 2, 3, 4, 5, 6],
+            ends_on: None,
+        };
+        assert!(!schedule_overlaps_active_session(
+            &at_session_end,
+            &session,
+            &now_local
+        ));
+
         let after_session = Schedule {
             id: "sched-after".into(),
             start_time: "11:05".into(),

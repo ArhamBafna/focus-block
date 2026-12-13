@@ -460,19 +460,19 @@ describe("mid-session settings & schedule lock (ADR 0002 clauses 3 & 5)", () => 
   });
 
   it("refuses creating or moving a future schedule that starts before the active session ends", async () => {
-    await ipc.startSession("lockdown", 60); // 09:30 -> 10:30
+    await ipc.startSession("lockdown", 60); // 10:00 -> 11:00
 
-    // Starts in the future (10:00) but before the 10:30 session end -> refused
+    // Starts in the future (10:30) before the 11:00 session end -> refused
     await expect(
-      ipc.createSchedule("10:00", "11:00", "blocklist", [0, 1, 2, 3, 4, 5, 6])
+      ipc.createSchedule("10:30", "11:30", "blocklist", [0, 1, 2, 3, 4, 5, 6])
     ).rejects.toThrow(/overlaps/i);
 
-    // Starts after the 10:30 session end -> allowed
+    // Starts exactly at the 11:00 session end -> allowed
     const later = await ipc.createSchedule("11:00", "12:00", "blocklist", [0, 1, 2, 3, 4, 5, 6]);
 
-    // Moving it back to overlap (10:00) -> refused
+    // Moving it back to overlap (10:30) -> refused
     await expect(
-      ipc.updateSchedule(later.id, "10:00", "11:00", "blocklist", [0, 1, 2, 3, 4, 5, 6], null)
+      ipc.updateSchedule(later.id, "10:30", "11:30", "blocklist", [0, 1, 2, 3, 4, 5, 6], null)
     ).rejects.toThrow(/active focus session/i);
   });
 });
