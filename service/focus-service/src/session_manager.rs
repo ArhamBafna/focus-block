@@ -3310,6 +3310,52 @@ mod tests {
     }
 
     #[test]
+    fn future_schedule_overlap_detects_before_session_end_and_allows_after() {
+        use chrono::TimeZone;
+        let now_local = chrono::Local
+            .with_ymd_and_hms(2026, 6, 15, 10, 0, 0)
+            .single()
+            .expect("valid local timestamp");
+        let mut session = focus_core::Session::new(
+            focus_core::SessionMode::Lockdown,
+            60 * 60,
+            vec![],
+            vec![],
+            vec![],
+            None,
+        );
+        session.started_at = now_local.with_timezone(&Utc); // ends at 11:00 local
+
+        let overlaps_future = Schedule {
+            id: "sched-overlap".into(),
+            start_time: "10:30".into(),
+            end_time: "11:30".into(),
+            mode: focus_core::SessionMode::Blocklist,
+            days_of_week: vec![0, 1, 2, 3, 4, 5, 6],
+            ends_on: None,
+        };
+        assert!(schedule_overlaps_active_session(
+            &overlaps_future,
+            &session,
+            &now_local
+        ));
+
+        let after_session = Schedule {
+            id: "sched-after".into(),
+            start_time: "11:05".into(),
+            end_time: "12:00".into(),
+            mode: focus_core::SessionMode::Blocklist,
+            days_of_week: vec![0, 1, 2, 3, 4, 5, 6],
+            ends_on: None,
+        };
+        assert!(!schedule_overlaps_active_session(
+            &after_session,
+            &session,
+            &now_local
+        ));
+    }
+
+    #[test]
     fn temporary_allow_enforces_cap_wait_reason_and_duration_bounds() {
         let db = TempDb::new();
         let store = db.open();
