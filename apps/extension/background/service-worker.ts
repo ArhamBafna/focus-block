@@ -353,7 +353,7 @@ export const CHALLENGE_TYPES = ["countdown", "typing", "pattern", "math", "refle
 const VALID_STOP_CHALLENGES = ["none", "random", ...CHALLENGE_TYPES] as const;
 
 export const TYPING_CHALLENGE_TEXT =
-  "I'm stopping this focus session early because I'm letting a quick urge get the better of me. I know I set up this block when I was thinking clearly, to help me get things done. By turning it off now, I'm choosing to waste my time on cheap distractions instead of doing the actual work I promised myself I would do. I know I'll regret this choice as soon as I close this screen, but I'm still doing it. I, now, therefore, succumb to my urge and let go of the countless opportunities that will occur if I resume this session.";
+  "I'm stopping this focus session early because I'm letting a quick urge get the better of me. I know I set up this block when I was thinking clearly, to help me get things done. By turning it off now, I'm choosing to waste my time on cheap distractions instead of doing the actual work I promised myself I would do. I know I'll regret this choice as soon as I close this screen, but I'm still doing it. I'm giving in to this urge and giving up the progress I would make if I stayed in this session.";
 
 export const DEFAULT_SETTINGS: SettingsRecord = {
   auto_start: false,

@@ -1,4 +1,4 @@
-# FocusBlock — Privacy Policy
+# FocusBlock Privacy Policy
 
 _Last updated: 29 November 2026_
 
@@ -12,8 +12,8 @@ Privacy), so the two cannot drift apart.
 ## Summary
 
 FocusBlock has no accounts, no servers and no analytics. It keeps a record of
-your own focus sessions on your own computer — which sites and apps a session
-held you away from, and when the session ran — and sends nothing anywhere. There
+your own focus sessions on your own computer (which sites and apps a session
+held you away from, and when the session ran) and sends nothing anywhere. There
 is no company server to send it to.
 
 ## What is recorded
@@ -78,7 +78,7 @@ crash reporting, no advertising, no usage counting, no update check, and no
 account or licence server. The app's fonts are shipped inside it, so it makes no
 request to a font service either.
 
-Two things follow from that, and both are deliberate:
+Because nothing leaves your computer:
 
 - **Nothing is sold or shared**, because there is nothing to sell or share and no
   third party in the picture.
@@ -110,16 +110,16 @@ Everything is kept until you delete it. There is no expiry you cannot see.
 The extension asks for four permissions and one host permission, and each has
 exactly one job:
 
-- **Block sites** (`declarativeNetRequest`, host access to all sites) — installs
+- **Block sites** (`declarativeNetRequest`, host access to all sites): installs
   the network rules that send the sites you blocked to a reminder page while a
   session runs, and removes them when it ends. Host access to all sites is needed
   because you may block any site you choose. The permission is used to redirect
   those requests and for nothing else; the extension does not read page content
   and does not inject scripts.
-- **Storage** — keeps your lists, schedules and history in the browser.
-- **Alarms** — ends sessions and starts and stops scheduled windows on time,
+- **Storage**: keeps your lists, schedules and history in the browser.
+- **Alarms**: ends sessions and starts and stops scheduled windows on time,
   including after the browser restarts.
-- **Native messaging** — talks to the desktop program on the same computer, so a
+- **Native messaging**: talks to the desktop program on the same computer, so a
   session started in one surface applies in both. It connects to a program
   installed on this machine; it does not open a connection to the internet.
 

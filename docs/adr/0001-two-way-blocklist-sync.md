@@ -16,6 +16,6 @@ Adopt the Freedom.to central-authority queue model for bidirectional list synchr
 
 ## Consequences
 
-- Chrome extension popup can seamlessly add/remove sites without losing synchronization with desktop.
+- Chrome extension popup can add and remove sites while staying synced with the desktop app.
 - Anti-distraction guarantees remain intact during active sessions.
 - Browser restarts and desktop service restarts safely converge on identical lists.

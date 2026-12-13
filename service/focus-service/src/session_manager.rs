@@ -22,7 +22,7 @@ const TEMP_ALLOW_ATTEMPT_TTL_SEC: i64 = 10 * 60;
 const ACTIVE_STOP_PASS_SETTING_KEY: &str = "active_stop_pass";
 const STOP_CHALLENGE_TTL_SEC: i64 = 15 * 60;
 const DEFAULT_COUNTDOWN_DURATION_SEC: u32 = 30;
-const TYPING_CHALLENGE_TEXT: &str = "I'm stopping this focus session early because I'm letting a quick urge get the better of me. I know I set up this block when I was thinking clearly, to help me get things done. By turning it off now, I'm choosing to waste my time on cheap distractions instead of doing the actual work I promised myself I would do. I know I'll regret this choice as soon as I close this screen, but I'm still doing it. I, now, therefore, succumb to my urge and let go of the countless opportunities that will occur if I resume this session.";
+const TYPING_CHALLENGE_TEXT: &str = "I'm stopping this focus session early because I'm letting a quick urge get the better of me. I know I set up this block when I was thinking clearly, to help me get things done. By turning it off now, I'm choosing to waste my time on cheap distractions instead of doing the actual work I promised myself I would do. I know I'll regret this choice as soon as I close this screen, but I'm still doing it. I'm giving in to this urge and giving up the progress I would make if I stayed in this session.";
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct MintedStopPass {

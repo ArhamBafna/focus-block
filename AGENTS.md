@@ -12,7 +12,7 @@ For Chrome extensions, use following:
 
 .agents\skills\chrome-extensions\SKILL.md: Enforces official Google compliance and Manifest V3 docs.
 
- .agents\skills\chrome-devtools-cli\SKILL.md: CLI automation for Chrome debugging—inspect DOM, network, console, performance metrics via isolated browser.
+ .agents\skills\chrome-devtools-cli\SKILL.md: CLI automation for Chrome debugging (inspect DOM, network, console, performance metrics via isolated browser).
 
 - There are two user-facing parts: desktop app `apps/desktop/` and Chrome extension `apps/extension/`. For feature request, find which part(s) affected and change.
 

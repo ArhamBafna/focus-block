@@ -1,6 +1,6 @@
 # FocusBlock
 
-Enhance focused work sessions by blocking distracting apps and websites. FocusBlock is designed to help you manage your time, safeguard your focus, and reduce stress.
+Block distracting apps and websites during timed focus sessions.
 
 > For quick extension setup, jump [here](https://github.com/ArhamBafna/focus-block#chrome-extension).
 
@@ -10,8 +10,8 @@ Enhance focused work sessions by blocking distracting apps and websites. FocusBl
 - **Smart Blocking**: Blocking both websites and apps for desktop and browser
 - **Customizable Controls**: Manage your block lists, session times, and essential sites
 - **Session History**: View and analyze your focus sessions
-- **Desktop & Chrome Extension**: Seamless blocking for both desktop and browser use
-- **Strong, Minimal UI**: Clear, no-fuss controls without gimmicks or overbearing "guilt" elements
+- **Desktop & Chrome Extension**: Blocks both desktop apps and browser sites
+- **Strong, Minimal UI**: Direct session, blocklist and schedule controls
 
 ## Tech Stack
 
@@ -21,15 +21,25 @@ Enhance focused work sessions by blocking distracting apps and websites. FocusBl
 - **Chrome Extension**: Manifest V3, React + TypeScript
 - **Database**: SQLite (using [rusqlite](https://github.com/rusqlite/rusqlite))
 - **IPC**: Cross-platform inter-process communication
-- **Build Tools**: Cargo (Rust), npm/pnpm (Node)
+- **Build Tools**: Cargo (Rust), npm (Node.js)
 
 ## Quickstart
 
 ### Quickstart Scripts
 
-We have two main "core dev" scripts in `scripts/`:
+We have three main scripts in `scripts/`:
 
-#### 1. Start App (`scripts/start.bat`)
+#### 1. One-Time Setup (`scripts/setup.bat`)
+
+Run once from PowerShell (as Administrator) or double-click in File Explorer before your first launch:
+
+```powershell
+.\scripts\setup.bat
+```
+
+Builds the Chrome native messaging host, writes the host manifest and registry registration, and creates `%ProgramData%\FocusBlock` with restricted permissions.
+
+#### 2. Start App (`scripts/start.bat`)
 
 Start from PowerShell or double-click in File Explorer:
 
@@ -44,7 +54,7 @@ Start from PowerShell or double-click in File Explorer:
 | `-ExtensionOnly` | `-e` | Build Chrome extension to `apps/extension/dist` (no admin required) |
 | `-ServiceOnly` | `-s` | Only background `focus-service` (console mode) |
 
-#### 2. Test (`scripts/test.bat`)
+#### 3. Test (`scripts/test.bat`)
 
 Runs tests. Color-coded status (exits `0` = ok, `1` = fail):
 
@@ -66,31 +76,37 @@ Runs tests. Color-coded status (exits `0` = ok, `1` = fail):
 ### Prerequisites
 
 - **Rust**: [Install Rust](https://rustup.rs/) (1.82+)
-- **Node.js**: 18+ (npm/pnpm)
+- **Node.js**: 18+ (npm)
 - **For Desktop**: Tauri CLI, WebView2 (Windows) / system webview (macOS/Linux)
 - **For Extension**: Chrome/Chromium
 
 ### Manual / Low-Level Dev
 
-1. **Install deps**:
-   ```bash
-   # Node deps
-   npm install
-   cd apps/desktop && npm install
+1. **Run one-time setup** (as Administrator):
+   ```powershell
+   .\scripts\setup.bat
    ```
 
-2. **Build Rust backend** (Tauri does it by default, but you can also):
+2. **Install dependencies**:
+   ```powershell
+   cd apps/desktop
+   npm install
+   cd ..\extension
+   npm install
+   ```
+
+3. **Build Rust backend** (Tauri does it by default, but you can also):
    ```bash
    cargo build --workspace
    ```
 
-3. **Run dev server**:
+4. **Run dev server**:
    ```bash
    cd apps/desktop
    npm run dev
    ```
 
-4. **Build for production**:
+5. **Build for production**:
    ```bash
    cd apps/desktop
    npm run build

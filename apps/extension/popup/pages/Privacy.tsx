@@ -54,12 +54,12 @@ export default function Privacy() {
           Privacy
         </h1>
         <p style={{ margin: "4px 0 0", fontSize: "12px", color: "var(--color-neutral-500)" }}>
-          What FocusBlock does — and does not do — with data.
+          What FocusBlock does and does not do with data.
         </p>
       </div>
 
       <div style={sectionStyle}>
-        <h2 style={headingStyle}>No Servers. No Accounts. No Analytics.</h2>
+        <h2 style={headingStyle}>Local Storage Only</h2>
         <p style={bodyStyle}>
           FocusBlock has no accounts, no servers and no analytics. What it records
           about your focus sessions stays on this computer, and nothing is sent
@@ -99,7 +99,7 @@ export default function Privacy() {
         <p style={bodyStyle}>
           Browser storage is readable by any program running as your Windows
           user. The database sits in a folder the installer restricts to the
-          Windows system account and administrators — which means that on a
+          Windows system account and administrators, which means that on a
           shared computer, another administrator account can read your focus
           history.
         </p>
@@ -108,11 +108,11 @@ export default function Privacy() {
       <div style={sectionStyle}>
         <h2 style={headingStyle}>How the Permissions Are Used</h2>
         <p style={bodyStyle}>
-          <strong>Block sites</strong> — network rules that redirect blocked
+          <strong>Block sites</strong>: network rules that redirect blocked
           sites during a session; host access to all sites is needed because you
-          may block any site. <strong>Storage</strong> — keeps your lists and
-          settings on this device. <strong>Alarms</strong> — ends sessions and
-          activates schedules on time. <strong>Native messaging</strong> — talks
+          may block any site. <strong>Storage</strong>: keeps your lists and
+          settings on this device. <strong>Alarms</strong>: ends sessions and
+          activates schedules on time. <strong>Native messaging</strong>: talks
           to the FocusBlock desktop program on this computer, and to nothing
           else. The extension never reads page contents or monitors activity
           beyond enforcing your own block rules.
@@ -134,7 +134,7 @@ export default function Privacy() {
           tab, remove sites from the Block/Allowlist tabs, delete schedules
           anytime. Uninstalling the extension removes the browser copy. The
           machine-wide database belongs to the desktop app, so it is removed by
-          uninstalling that app — not by uninstalling the extension.
+          uninstalling that app, not by uninstalling the extension.
         </p>
       </div>
 

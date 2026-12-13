@@ -2,7 +2,7 @@
 
 ## Overview
 
-FocusBlock uses Tauri v2 with NSIS installer bundling to provide a single-installer, zero-friction setup for Windows users.
+FocusBlock uses Tauri v2 with NSIS installer bundling so Windows users install everything in one step.
 
 ## Components
 
