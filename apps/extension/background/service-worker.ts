@@ -471,7 +471,7 @@ export function scheduleOverlapsSession(
 ): boolean {
   if (getCurrentSchedule([schedule], now) !== null) return true;
   const sessionEndMs =
-    typeof active.ends_at === "number"
+    active.kind === "desktop_mirror" && typeof active.ends_at === "number"
       ? active.ends_at
       : active.planned_duration_sec > 0
         ? Date.parse(active.started_at) + active.planned_duration_sec * 1000
