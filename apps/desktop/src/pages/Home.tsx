@@ -337,7 +337,6 @@ export default function Home() {
                 borderRadius: "var(--radius-control)",
                 background: "var(--color-surface)",
                 color: "var(--color-vast)",
-                outline: "none",
                 transition: "border-color 0.15s",
                 textAlign: "center",
               }}

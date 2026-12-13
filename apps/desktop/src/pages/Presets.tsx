@@ -159,10 +159,11 @@ export default function Presets() {
           </div>
           <form onSubmit={handleCreate} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
             <div>
-              <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "var(--color-neutral-600)", marginBottom: "6px", textTransform: "uppercase", letterSpacing: "0.5px" }}>
+              <label htmlFor="preset-name" style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "var(--color-neutral-600)", marginBottom: "6px", textTransform: "uppercase", letterSpacing: "0.5px" }}>
                 Name
               </label>
               <input
+                id="preset-name"
                 type="text"
                 value={form.name}
                 onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
@@ -177,7 +178,6 @@ export default function Presets() {
                   borderRadius: "var(--radius-control)",
                   background: "var(--color-background)",
                   color: "var(--color-vast)",
-                  outline: "none",
                   boxSizing: "border-box",
                 }}
                 onFocus={(e) => ((e.target as HTMLElement).style.borderColor = "var(--color-fathom)")}
@@ -187,10 +187,11 @@ export default function Presets() {
 
             <div style={{ display: "flex", gap: "12px" }}>
               <div style={{ flex: 1 }}>
-                <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "var(--color-neutral-600)", marginBottom: "6px", textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                <label htmlFor="preset-mode" style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "var(--color-neutral-600)", marginBottom: "6px", textTransform: "uppercase", letterSpacing: "0.5px" }}>
                   Mode
                 </label>
                 <select
+                  id="preset-mode"
                   value={form.mode}
                   onChange={(e) => setForm((f) => ({ ...f, mode: e.target.value as SessionMode }))}
                   style={{
@@ -202,7 +203,6 @@ export default function Presets() {
                     borderRadius: "var(--radius-control)",
                     background: "var(--color-background)",
                     color: "var(--color-vast)",
-                    outline: "none",
                     boxSizing: "border-box",
                     cursor: "pointer",
                   }}
@@ -213,10 +213,11 @@ export default function Presets() {
               </div>
 
               <div style={{ flex: 1 }}>
-                <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "var(--color-neutral-600)", marginBottom: "6px", textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                <label htmlFor="preset-duration" style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "var(--color-neutral-600)", marginBottom: "6px", textTransform: "uppercase", letterSpacing: "0.5px" }}>
                   Duration (minutes)
                 </label>
                 <input
+                  id="preset-duration"
                   type="number"
                   min={1}
                   max={480}
@@ -231,7 +232,6 @@ export default function Presets() {
                     borderRadius: "var(--radius-control)",
                     background: "var(--color-background)",
                     color: "var(--color-vast)",
-                    outline: "none",
                     boxSizing: "border-box",
                   }}
                   onFocus={(e) => ((e.target as HTMLElement).style.borderColor = "var(--color-fathom)")}
@@ -242,10 +242,11 @@ export default function Presets() {
 
             {form.mode === "blocklist" && (
               <div>
-                <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "var(--color-neutral-600)", marginBottom: "6px", textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                <label htmlFor="preset-domains" style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "var(--color-neutral-600)", marginBottom: "6px", textTransform: "uppercase", letterSpacing: "0.5px" }}>
                   Domains (optional, comma-separated)
                 </label>
                 <input
+                  id="preset-domains"
                   type="text"
                   value={form.domains}
                   onChange={(e) => setForm((f) => ({ ...f, domains: e.target.value }))}
@@ -259,7 +260,6 @@ export default function Presets() {
                     borderRadius: "var(--radius-control)",
                     background: "var(--color-background)",
                     color: "var(--color-vast)",
-                    outline: "none",
                     boxSizing: "border-box",
                   }}
                   onFocus={(e) => ((e.target as HTMLElement).style.borderColor = "var(--color-fathom)")}

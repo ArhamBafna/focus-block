@@ -233,6 +233,7 @@ export default function Blocklists() {
           value={newDomain}
           onChange={(e) => { setNewDomain(e.target.value); setError(null); }}
           placeholder="e.g. youtube.com or reddit.com"
+          aria-label="Site to block"
           style={{
             flex: 1,
             padding: "8px 12px",
@@ -242,7 +243,6 @@ export default function Blocklists() {
             borderRadius: "var(--radius-control)",
             background: "var(--color-surface)",
             color: "var(--color-vast)",
-            outline: "none",
             transition: "border-color 0.15s",
           }}
           onFocus={(e) => !error && ((e.target as HTMLElement).style.borderColor = "var(--color-fathom)")}
@@ -428,6 +428,7 @@ export default function Blocklists() {
             ) : (
               <>
                 <select
+                  aria-label="Microsoft Store application"
                   value={selectedPackageFamily}
                   onChange={(event) => setSelectedPackageFamily(event.target.value)}
                   disabled={storeApps.length === 0 || appActionLoading}

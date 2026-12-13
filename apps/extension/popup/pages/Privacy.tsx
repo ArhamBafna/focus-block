@@ -143,7 +143,14 @@ export default function Privacy() {
         <p style={bodyStyle}>
           Questions? Open an issue at
           <br />
-          github.com/ArhamBafna/focus-block/issues
+          <a
+            href="https://github.com/ArhamBafna/focus-block/issues"
+            target="_blank"
+            rel="noreferrer"
+            style={{ color: "var(--color-fathom)", fontWeight: 600, textDecoration: "underline" }}
+          >
+            github.com/ArhamBafna/focus-block/issues
+          </a>
         </p>
       </div>
     </div>

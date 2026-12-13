@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import type { ChallengeProof, MathChallengeAnswer } from "../lib/ipc";
 import { useSingleFlight } from "../lib/singleFlight";
+import { setupModalDialog } from "@shared";
 
 export const TYPING_CHALLENGE_TEXT =
   "I'm stopping this focus session early because I'm letting a quick urge get the better of me. I know I set up this block when I was thinking clearly, to help me get things done. By turning it off now, I'm choosing to waste my time on cheap distractions instead of doing the actual work I promised myself I would do. I know I'll regret this choice as soon as I close this screen, but I'm still doing it. I, now, therefore, succumb to my urge and let go of the countless opportunities that will occur if I resume this session.";
@@ -82,6 +83,9 @@ export function ChallengeGate({
   const [bypassCount, setBypassCount] = useState(0);
   const { inFlight: submitting, run: runSingleFlight } = useSingleFlight();
   const mintedAtMs = normalizeMintedAt(mintedAt);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const submittingRef = useRef(submitting);
+  submittingRef.current = submitting;
 
   const submitChallenge = (proof: ChallengeProof) => {
     void runSingleFlight(async () => {
@@ -104,6 +108,20 @@ export function ChallengeGate({
     });
   };
 
+  const handleCancelRef = useRef(handleCancel);
+  handleCancelRef.current = handleCancel;
+
+  useEffect(() => {
+    return setupModalDialog({
+      container: dialogRef.current,
+      getOnEscape: () => () => {
+        if (!submittingRef.current) {
+          handleCancelRef.current();
+        }
+      },
+    });
+  }, []);
+
   return (
     <div
       className="confirm-backdrop"
@@ -120,6 +138,7 @@ export function ChallengeGate({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="challenge-gate-title"
@@ -386,6 +405,7 @@ function TypingChallenge({
         onKeyDown={handleKeyDown}
         onPaste={handlePaste}
         placeholder="Type the exact text above..."
+        aria-label="Type the confirmation paragraph"
         style={{
           width: "100%",
           height: "100px",
@@ -396,7 +416,6 @@ function TypingChallenge({
           color: "var(--color-vast)",
           resize: "none",
           fontFamily: "var(--font-sans)",
-          outline: "none",
           boxSizing: "border-box",
         }}
       />
@@ -601,10 +620,15 @@ function PatternChallenge({
           </div>
         )}
         {Array.from({ length: 9 }).map((_, i) => (
-          <div
+          <button
             key={i}
+            type="button"
+            aria-label={`Pattern cell ${i + 1}`}
+            aria-pressed={activeBlock === i}
+            disabled={showError || levelSuccess || submitting}
             onClick={() => handleBlockClick(i)}
             style={{
+              padding: 0,
               width: "64px",
               height: "64px",
               borderRadius: "var(--radius-control)",
@@ -620,7 +644,7 @@ function PatternChallenge({
                   : activeBlock === i
                     ? "1px solid var(--color-fathom)"
                     : "1px solid var(--color-neutral-200)",
-              cursor: playing || showError ? "default" : "pointer",
+              cursor: playing || showError || levelSuccess || submitting ? "default" : "pointer",
               transition: "background 0.1s, transform 0.05s",
               transform: activeBlock === i || errorBlock === i ? "scale(0.95)" : "scale(1)",
             }}
@@ -765,6 +789,7 @@ function MathChallenge({
           type="text"
           inputMode="numeric"
           pattern="[0-9-]*"
+          aria-label="Math challenge answer"
           value={input}
           disabled={showError || submitting}
           onChange={(e) => {
@@ -781,7 +806,6 @@ function MathChallenge({
             borderRadius: "var(--radius-control)",
             border: showError ? "1px solid var(--color-error-border)" : "1px solid var(--color-neutral-200)",
             background: "var(--color-surface)",
-            outline: "none",
             fontWeight: 600,
             color: showError ? "var(--color-error-text)" : "var(--color-vast)",
             animation: shake ? "shake 0.2s ease-in-out 0s 2" : "none",
@@ -827,6 +851,7 @@ function ReflectionChallenge({
         value={input}
         onChange={(e) => setInput(e.target.value)}
         placeholder="Be honest with yourself..."
+        aria-label="Reason for ending session"
         style={{
           width: "100%",
           height: "140px",
@@ -837,7 +862,6 @@ function ReflectionChallenge({
           color: "var(--color-vast)",
           resize: "none",
           fontFamily: "var(--font-sans)",
-          outline: "none",
           boxSizing: "border-box",
           fontSize: "14px",
           lineHeight: "1.5",

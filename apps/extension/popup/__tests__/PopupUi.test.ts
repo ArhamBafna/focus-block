@@ -8,7 +8,8 @@ import Blocklists from "../pages/Blocklists";
 import Whitelist, { TemporaryAllowModal } from "../pages/Whitelist";
 import Schedule from "../pages/Schedule";
 import History from "../pages/History";
-import Settings from "../pages/Settings";
+import Settings, { Toggle } from "../pages/Settings";
+import Privacy from "../pages/Privacy";
 import { ListLoadError } from "../components/LoadState";
 
 describe("Extension popup 380px layout, wrapping, transitions, and initial states", () => {
@@ -122,5 +123,32 @@ describe("Extension popup 380px layout, wrapping, transitions, and initial state
     );
     expect(formHtml).toContain("confirm-backdrop");
     expect(formHtml).toContain("confirm-dialog");
+    expect(waitHtml).toContain('role="dialog"');
+    expect(waitHtml).toContain('aria-modal="true"');
+    expect(formHtml).toContain('role="dialog"');
+    expect(formHtml).toContain('aria-modal="true"');
+  });
+
+  it("renders Privacy issues link opening in a new tab with rel=noreferrer", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(MemoryRouter, null, React.createElement(Privacy)),
+    );
+    expect(html).toMatch(
+      /<a[^>]*href="https:\/\/github\.com\/ArhamBafna\/focus-block\/issues"[^>]*target="_blank"[^>]*rel="noreferrer"[^>]*>github\.com\/ArhamBafna\/focus-block\/issues<\/a>/,
+    );
+  });
+
+  it("renders Settings Toggle switches with role=switch, aria-checked, and aria-label", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(Toggle, {
+        checked: true,
+        ariaLabel: "Require stop challenge in Lockdown sessions",
+        onChange: vi.fn(),
+      }),
+    );
+    expect(html).toContain('type="button"');
+    expect(html).toContain('role="switch"');
+    expect(html).toContain('aria-checked="true"');
+    expect(html).toContain('aria-label="Require stop challenge in Lockdown sessions"');
   });
 });

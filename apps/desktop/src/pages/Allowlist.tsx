@@ -81,6 +81,7 @@ export default function Allowlist() {
             setError(null);
           }}
           placeholder="e.g. github.com or https://notion.so/"
+          aria-label="Site to allow"
           style={{
             flex: 1,
             padding: "10px 14px",
@@ -90,7 +91,6 @@ export default function Allowlist() {
             borderRadius: "var(--radius-control)",
             background: "var(--color-surface)",
             color: "var(--color-vast)",
-            outline: "none",
             transition: "border-color 0.15s",
           }}
           onFocus={(e) => !error && ((e.target as HTMLElement).style.borderColor = "var(--color-fathom)")}

@@ -4,6 +4,7 @@ import { ShieldSlash } from "@phosphor-icons/react/ShieldSlash";
 import { X } from "@phosphor-icons/react/X";
 import { ArrowLeft } from "@phosphor-icons/react/ArrowLeft";
 import type { BlockedAppEvent } from "../lib/ipc";
+import { setupModalDialog } from "@shared";
 
 interface Props {
   event: BlockedAppEvent | null;
@@ -20,58 +21,19 @@ export function AppBlockedModal({
 }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const primaryButtonRef = useRef<HTMLButtonElement>(null);
-  const previousActiveElement = useRef<HTMLElement | null>(null);
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
 
+  const hasDialog = isOpen && Boolean(event);
+
   useEffect(() => {
-    if (isOpen) {
-      previousActiveElement.current = document.activeElement as HTMLElement | null;
-      const timer = setTimeout(() => {
-        primaryButtonRef.current?.focus();
-      }, 0);
-
-      const handleKeyDown = (e: KeyboardEvent) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          onDismissRef.current();
-          return;
-        }
-
-        if (e.key === "Tab") {
-          if (!dialogRef.current) return;
-          const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
-            'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-          );
-          if (focusable.length === 0) return;
-
-          const first = focusable[0];
-          const last = focusable[focusable.length - 1];
-
-          if (e.shiftKey) {
-            if (document.activeElement === first) {
-              e.preventDefault();
-              last.focus();
-            }
-          } else {
-            if (document.activeElement === last) {
-              e.preventDefault();
-              first.focus();
-            }
-          }
-        }
-      };
-
-      document.addEventListener("keydown", handleKeyDown);
-      return () => {
-        clearTimeout(timer);
-        document.removeEventListener("keydown", handleKeyDown);
-        if (previousActiveElement.current && typeof previousActiveElement.current.focus === "function") {
-          previousActiveElement.current.focus();
-        }
-      };
-    }
-  }, [isOpen]);
+    if (!hasDialog) return;
+    return setupModalDialog({
+      container: dialogRef.current,
+      getOnEscape: () => () => onDismissRef.current(),
+      initialFocus: primaryButtonRef.current,
+    });
+  }, [hasDialog]);
 
   const appName = event?.app_name || "Application";
   const count = event?.count || 1;

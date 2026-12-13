@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { setupModalDialog } from "@shared";
 import {
   ipc,
   DomainEntry,
@@ -41,7 +42,6 @@ const inputStyle = (hasError: boolean) => ({
   borderRadius: "var(--radius-control)",
   background: "var(--color-surface)",
   color: "var(--color-vast)",
-  outline: "none",
 });
 
 const addButtonStyle = {
@@ -107,8 +107,29 @@ export function TemporaryAllowModal({
   onCancel: () => void;
   onSubmit: (e: React.FormEvent) => void;
 }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
+  const submittingRef = useRef(submitting);
+  submittingRef.current = submitting;
+
+  useEffect(() => {
+    return setupModalDialog({
+      container: dialogRef.current,
+      getOnEscape: () => () => {
+        if (!submittingRef.current) {
+          onCancelRef.current();
+        }
+      },
+      initialFocus: step === "wait" ? cancelButtonRef.current : undefined,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   return (
     <div
+      ref={dialogRef}
       className="confirm-backdrop"
       role="dialog"
       aria-modal="true"
@@ -127,7 +148,7 @@ export function TemporaryAllowModal({
             {waitRemainingSec}s
           </div>
           <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
-            <button type="button" onClick={onCancel} style={{ ...addButtonStyle, background: "var(--color-neutral-100)", color: "var(--color-vast)" }}>
+            <button ref={cancelButtonRef} type="button" onClick={onCancel} style={{ ...addButtonStyle, background: "var(--color-neutral-100)", color: "var(--color-vast)" }}>
               Cancel
             </button>
           </div>

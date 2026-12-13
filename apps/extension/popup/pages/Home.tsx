@@ -214,6 +214,7 @@ export default function Home() {
           stopped until it recovers.
         </p>
         <button
+          type="button"
           className="btn-primary"
           onClick={() => { setPhase("loading"); void fetchStatus(); }}
           style={{
@@ -412,6 +413,7 @@ export default function Home() {
             </div>
           ) : (
             <button
+              type="button"
               className="btn-primary"
               disabled={isSubmitting}
               onClick={stopSession}
@@ -458,12 +460,12 @@ export default function Home() {
           >
             <input
               type="number"
+              aria-label="Session duration in minutes"
               value={minutesStr}
               onChange={(event) => { setMinutesStr(event.target.value); setActionError(null); }}
               style={{
                 width: "50px",
                 border: "none",
-                outline: "none",
                 background: "transparent",
                 fontSize: "16px",
                 fontWeight: 600,
@@ -484,6 +486,7 @@ export default function Home() {
 
           <div style={{ display: "flex", gap: "8px" }}>
             <button
+              type="button"
               disabled={isSubmitting}
               onClick={() => { setSessionInputMode(null); setActionError(null); }}
               style={{
@@ -502,6 +505,7 @@ export default function Home() {
               Cancel
             </button>
             <button
+              type="button"
               className="btn-primary"
               disabled={isSubmitting}
               onClick={startConfiguredSession}
@@ -530,6 +534,7 @@ export default function Home() {
         <>
           <div style={{ display: "flex", gap: "12px", justifyContent: "center" }}>
             <button
+              type="button"
               className="btn-primary"
               disabled={isSubmitting}
               onClick={() => setSessionInputMode("blocklist")}
@@ -564,6 +569,7 @@ export default function Home() {
               focus
             </button>
             <button
+              type="button"
               className="btn-primary"
               disabled={isSubmitting}
               onClick={() => setSessionInputMode("lockdown")}

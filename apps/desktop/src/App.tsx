@@ -82,7 +82,8 @@ function Topbar() {
 
       <nav
         className="top-nav"
-        style={{ display: "flex", flex: 1, minWidth: 0, alignItems: "stretch", gap: "2px", padding: "6px 0" }}
+        aria-label="Primary"
+        style={{ display: "flex", flex: 1, minWidth: 0, alignItems: "stretch", gap: "2px", padding: "6px 4px" }}
       >
         {navItems.map((item) => {
           const isActive = location.pathname === item.path;

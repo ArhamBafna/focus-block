@@ -4,6 +4,7 @@ import { X } from "@phosphor-icons/react/X";
 import { motion, AnimatePresence } from "framer-motion";
 import { getAppIcon, listInstalledApps, type DiscoveredApp } from "../lib/app-picker";
 import type { AppBlockEntry } from "../lib/ipc";
+import { setupModalDialog } from "@shared";
 
 export type { DiscoveredApp };
 
@@ -86,6 +87,19 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
   const [apps, setApps] = useState<DiscoveredApp[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    return setupModalDialog({
+      container: dialogRef.current,
+      getOnEscape: () => () => onCloseRef.current(),
+      initialFocus: searchInputRef.current,
+    });
+  }, [isOpen]);
 
   useEffect(() => {
     if (isOpen && apps.length === 0) {
@@ -218,6 +232,10 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
     <AnimatePresence>
       {isOpen && (
         <div
+          ref={dialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="app-picker-title"
           className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm"
           style={{
             background: "rgba(26, 26, 26, 0.48)",
@@ -247,6 +265,7 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
               <div className="flex justify-between items-center mb-6">
                 <div>
                   <h2
+                    id="app-picker-title"
                     className="text-3xl font-bold tracking-tight"
                     style={{ color: "var(--color-vast)", fontFamily: "var(--font-serif)" }}
                   >
@@ -262,6 +281,7 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
                 <button
                   type="button"
                   onClick={onClose}
+                  aria-label="Close application picker"
                   className="btn-icon p-2 rounded-[var(--radius-pill)] cursor-pointer transition-colors bg-[var(--color-neutral-50)] hover:bg-[var(--color-lumen-dark)] text-[var(--color-neutral-600)] hover:text-[var(--color-vast)] border border-[var(--color-border)]"
                 >
                   <X size={20} weight="bold" />
@@ -275,11 +295,13 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
                   className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--color-neutral-500)]"
                 />
                 <input
+                  ref={searchInputRef}
                   type="text"
                   placeholder="Search apps..."
+                  aria-label="Search apps"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  className="w-full bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-vast)] rounded-[var(--radius-control)] py-3 pl-12 pr-4 focus:outline-none focus:border-[var(--color-fathom)] focus:ring-1 focus:ring-[var(--color-fathom)] transition-colors placeholder:text-[var(--color-neutral-500)]"
+                  className="w-full bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-vast)] rounded-[var(--radius-control)] py-3 pl-12 pr-4 focus:border-[var(--color-fathom)] focus:ring-1 focus:ring-[var(--color-fathom)] transition-colors placeholder:text-[var(--color-neutral-500)]"
                 />
               </div>
             </div>
@@ -327,9 +349,11 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
                               ? app.target.path
                               : app.target.package_family_name;
                           return (
-                            <div
+                            <button
+                              type="button"
                               key={`${app.target.kind}-${targetKey}-${idx}`}
-                              className={`flex items-center justify-between p-4 rounded-[var(--radius-card)] border transition-colors duration-150 cursor-pointer ${
+                              aria-pressed={active}
+                              className={`w-full text-left flex items-center justify-between p-4 rounded-[var(--radius-card)] border transition-colors duration-150 cursor-pointer ${
                                 active
                                   ? "bg-[var(--color-accent-50)] border-[var(--color-fathom)]"
                                   : "bg-[var(--color-surface)] border-[var(--color-border)] hover:border-[var(--color-neutral-400)]"
@@ -337,7 +361,10 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
                               onClick={() => onToggleApp(app)}
                             >
                               <div className="flex items-center gap-4 overflow-hidden">
-                                <div className="w-10 h-10 rounded-[var(--radius-control)] bg-[var(--color-neutral-50)] border border-[var(--color-border)] flex items-center justify-center shrink-0">
+                                <div
+                                  aria-hidden="true"
+                                  className="w-10 h-10 rounded-[var(--radius-control)] bg-[var(--color-neutral-50)] border border-[var(--color-border)] flex items-center justify-center shrink-0"
+                                >
                                   {app.iconDataUri ? (
                                     <img src={app.iconDataUri} alt="" className="w-6 h-6" />
                                   ) : (
@@ -352,6 +379,7 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
                               </div>
 
                               <div
+                                aria-hidden="true"
                                 className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
                                   active ? "bg-[var(--color-fathom)]" : "bg-[var(--color-neutral-200)]"
                                 }`}
@@ -365,7 +393,7 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
                                   }}
                                 />
                               </div>
-                            </div>
+                            </button>
                           );
                         })}
                     </div>

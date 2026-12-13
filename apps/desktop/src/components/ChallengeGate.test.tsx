@@ -92,4 +92,64 @@ describe("Desktop ChallengeGate", () => {
       await Promise.resolve();
     });
   });
+
+  it("renders PatternChallenge grid cells as real buttons with aria-label and aria-pressed", () => {
+    render(
+      <ChallengeGate
+        challengeType="pattern"
+        onSuccess={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    );
+
+    for (let i = 1; i <= 9; i++) {
+      const cell = screen.getByRole("button", { name: `Pattern cell ${i}` });
+      expect(cell.tagName).toBe("BUTTON");
+      expect(cell.getAttribute("type")).toBe("button");
+      expect(cell.getAttribute("aria-pressed")).toBe("false");
+    }
+  });
+
+  it("closes on Escape, traps focus inside ChallengeGate dialog, and restores trigger focus", async () => {
+    const trigger = document.createElement("button");
+    trigger.textContent = "Stop Session";
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const onCancel = vi.fn();
+    const { unmount } = render(
+      <ChallengeGate
+        challengeType="typing"
+        onSuccess={vi.fn()}
+        onCancel={onCancel}
+      />
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+
+    const textarea = screen.getByRole("textbox", { name: "Type the confirmation paragraph" });
+    const cancelBtn = screen.getByRole("button", { name: /Cancel & Resume Focus/i });
+
+    expect(document.activeElement).toBe(textarea);
+
+    // End Session is disabled initially so Tab wraps between textarea and cancelBtn
+    // Shift+Tab from first element wraps to last
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(cancelBtn);
+
+    // Tab from last element wraps to first
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(textarea);
+
+    await act(async () => {
+      fireEvent.keyDown(document, { key: "Escape" });
+      await Promise.resolve();
+    });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    unmount();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
 });

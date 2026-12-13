@@ -9,18 +9,19 @@ import { MotionGlobalConfig } from "framer-motion";
 vi.mock("framer-motion", async (importOriginal) => {
   const actual = await importOriginal<typeof import("framer-motion")>();
   const MotionDiv = actual.motion.div;
+  const WrappedMotionDiv = ({ transition, ...props }: React.ComponentProps<typeof MotionDiv>) => (
+    <MotionDiv
+      {...props}
+      transition={transition}
+      data-motion-transition={transition ? JSON.stringify(transition) : undefined}
+    />
+  );
   return {
     ...actual,
     motion: new Proxy(actual.motion, {
       get(target, prop, receiver) {
         if (prop === "div") {
-          return ({ transition, ...props }: React.ComponentProps<typeof MotionDiv>) => (
-            <MotionDiv
-              {...props}
-              transition={transition}
-              data-motion-transition={transition ? JSON.stringify(transition) : undefined}
-            />
-          );
+          return WrappedMotionDiv;
         }
         return Reflect.get(target, prop, receiver);
       },
@@ -148,6 +149,45 @@ describe("AppBlockedModal", () => {
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(handleDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("traps Tab/Shift+Tab focus inside dialog and restores focus on close", () => {
+    const trigger = document.createElement("button");
+    trigger.textContent = "Trigger";
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const { rerender } = render(
+      <AppBlockedModal
+        event={mockEvent}
+        isOpen={true}
+        onDismiss={vi.fn()}
+        onBackToFocus={vi.fn()}
+      />
+    );
+
+    const closeBtn = screen.getByRole("button", { name: /Close alert/i });
+    const backBtn = screen.getByRole("button", { name: /Back to Focus/i });
+
+    expect(document.activeElement).toBe(backBtn);
+
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(closeBtn);
+
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(backBtn);
+
+    rerender(
+      <AppBlockedModal
+        event={mockEvent}
+        isOpen={false}
+        onDismiss={vi.fn()}
+        onBackToFocus={vi.fn()}
+      />
+    );
+
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
   });
 
   it("uses warm design tokens and avoids dark hardcodes, purple gradients, and neon glow", () => {

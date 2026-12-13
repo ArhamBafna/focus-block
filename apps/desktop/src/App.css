@@ -133,9 +133,20 @@
   ::-webkit-scrollbar-thumb { background: var(--color-neutral-200); border-radius: 2px; }
 }
 
-/* Shared interaction feedback for primary action buttons only (never switches or icon buttons). */
-button:focus-visible {
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="switch"]:focus-visible,
+[role="button"]:focus-visible,
+[tabindex]:not([tabindex="-1"]):focus-visible {
   outline: 2px solid var(--color-fathom);
+  outline-offset: 2px;
+}
+
+.top-nav-item:focus-visible {
+  outline: 2px solid var(--color-dawn);
   outline-offset: 2px;
 }
 

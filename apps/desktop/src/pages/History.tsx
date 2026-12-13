@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ClockCounterClockwise } from "@phosphor-icons/react/ClockCounterClockwise";
+import { setupModalDialog } from "@shared";
 import { ipc, Session } from "../lib/ipc";
 import { ListEmpty, ListLoadError, ListLoading, useLoadState } from "../components/LoadState";
 
@@ -25,7 +26,18 @@ export default function History() {
   const [isClearing, setIsClearing] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const confirmDialogRef = useRef<HTMLDivElement>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
   const { phase, loadError, runLoad, retryLoad } = useLoadState(setError);
+
+  useEffect(() => {
+    if (!showClearConfirm) return;
+    return setupModalDialog({
+      container: confirmDialogRef.current,
+      getOnEscape: () => () => setShowClearConfirm(false),
+      initialFocus: cancelButtonRef.current,
+    });
+  }, [showClearConfirm]);
 
   const loadHistory = useCallback(
     () =>
@@ -178,11 +190,11 @@ export default function History() {
 
       {showClearConfirm && (
         <div className="confirm-backdrop" role="presentation" onClick={() => setShowClearConfirm(false)} style={{ position: "fixed", inset: 0, zIndex: 10, display: "flex", alignItems: "center", justifyContent: "center", padding: "20px", background: "rgba(26, 26, 26, 0.32)" }}>
-          <div className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="clear-history-title" onClick={(event) => event.stopPropagation()} style={{ width: "min(100%, 320px)", padding: "20px", background: "var(--color-lumen)", border: "none", borderRadius: "var(--radius-card)", boxShadow: "0 18px 50px rgba(26, 26, 26, 0.18)" }}>
+          <div ref={confirmDialogRef} className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="clear-history-title" onClick={(event) => event.stopPropagation()} style={{ width: "min(100%, 320px)", padding: "20px", background: "var(--color-lumen)", border: "none", borderRadius: "var(--radius-card)", boxShadow: "0 18px 50px rgba(26, 26, 26, 0.18)" }}>
             <h2 id="clear-history-title" style={{ margin: 0, fontFamily: "var(--font-serif)", color: "var(--color-vast)", fontSize: "20px" }}>Clear session history?</h2>
             <p style={{ margin: "8px 0 18px", color: "var(--color-neutral-500)", fontSize: "12px", lineHeight: 1.5 }}>This deletes all saved past sessions. Active session stays safe.</p>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: "7px" }}>
-              <button type="button" onClick={() => setShowClearConfirm(false)} style={{ border: "1px solid var(--color-lumen-dark)", background: "transparent", color: "var(--color-vast)", borderRadius: "var(--radius-control)", padding: "7px 11px", fontSize: "11px", fontWeight: 600, cursor: "pointer" }}>Cancel</button>
+              <button ref={cancelButtonRef} type="button" onClick={() => setShowClearConfirm(false)} style={{ border: "1px solid var(--color-lumen-dark)", background: "transparent", color: "var(--color-vast)", borderRadius: "var(--radius-control)", padding: "7px 11px", fontSize: "11px", fontWeight: 600, cursor: "pointer" }}>Cancel</button>
               <button type="button" className="btn-primary" onClick={() => { setShowClearConfirm(false); void handleClearHistory(); }} style={{ border: "1px solid var(--color-pulse)", background: "var(--color-pulse)", color: "var(--color-white)", borderRadius: "var(--radius-pill)", padding: "7px 12px", fontSize: "11px", fontWeight: 600, cursor: "pointer" }}>Clear history</button>
             </div>
           </div>

@@ -69,6 +69,17 @@ describe("ChallengeGate submit buttons", () => {
     const html = renderGate("reflection");
     expect(html).toMatch(/<button[^>]*\bdisabled(?:=""|(?=\s|>))[^>]*>End Session<\/button>/);
   });
+
+  it("renders PatternChallenge grid cells as real buttons with aria-label and aria-pressed", () => {
+    const html = renderGate("pattern");
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-modal="true"');
+    for (let i = 1; i <= 9; i++) {
+      expect(html).toMatch(
+        new RegExp(`<button[^>]*type="button"[^>]*aria-label="Pattern cell ${i}"[^>]*aria-pressed="false"`)
+      );
+    }
+  });
 });
 
 describe("ChallengeGate validity re-checks", () => {

@@ -71,4 +71,45 @@ describe("History page load states", () => {
     expect(await screen.findByText(/blocklist Session/i)).toBeTruthy();
     expect(listHistory).toHaveBeenCalledTimes(2);
   });
+
+  it("handles Escape, focus trap, and focus restoration on the Clear history confirm dialog", async () => {
+    listHistory.mockResolvedValueOnce([
+      {
+        id: "h1",
+        preset_id: null,
+        mode: "blocklist",
+        started_at: new Date().toISOString(),
+        planned_duration_sec: 1500,
+        ended_at: new Date().toISOString(),
+        status: "completed",
+        blocklist_snapshot: [],
+        whitelist_snapshot: [],
+      },
+    ]);
+
+    render(<History />);
+    await screen.findByText(/blocklist Session/i);
+
+    const clearTrigger = screen.getByRole("button", { name: /^Clear$/i });
+    clearTrigger.focus();
+    fireEvent.click(clearTrigger);
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+
+    const cancelBtn = screen.getByRole("button", { name: /^Cancel$/i });
+    const confirmBtn = screen.getByRole("button", { name: /^Clear history$/i });
+
+    expect(document.activeElement).toBe(cancelBtn);
+
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(confirmBtn);
+
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(cancelBtn);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(clearTrigger);
+  });
 });

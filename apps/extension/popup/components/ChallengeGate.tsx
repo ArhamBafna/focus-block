@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { AppSettings, ChallengeProof } from "../lib/ipc";
 import { useSingleFlight } from "../lib/singleFlight";
+import { setupModalDialog } from "@shared";
 
 export const TYPING_CHALLENGE_TEXT =
   "I'm stopping this focus session early because I'm letting a quick urge get the better of me. I know I set up this block when I was thinking clearly, to help me get things done. By turning it off now, I'm choosing to waste my time on cheap distractions instead of doing the actual work I promised myself I would do. I know I'll regret this choice as soon as I close this screen, but I'm still doing it. I, now, therefore, succumb to my urge and let go of the countless opportunities that will occur if I resume this session.";
@@ -74,6 +75,9 @@ export function ChallengeGate({
 }: Props) {
   const [bypassCount, setBypassCount] = useState(0);
   const { inFlight: submitting, run: runSingleFlight } = useSingleFlight();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const submittingRef = useRef(submitting);
+  submittingRef.current = submitting;
 
   const handleTitleClick = () => {
     const newCount = bypassCount + 1;
@@ -95,9 +99,30 @@ export function ChallengeGate({
     });
   };
 
+  const handleCancelRef = useRef(handleCancel);
+  handleCancelRef.current = handleCancel;
+
+  useEffect(() => {
+    return setupModalDialog({
+      container: dialogRef.current,
+      getOnEscape: () => () => {
+        if (!submittingRef.current) {
+          handleCancelRef.current();
+        }
+      },
+    });
+  }, []);
+
   return (
-    <div style={{ padding: "var(--page-padding)", display: "flex", flexDirection: "column", height: "100%", boxSizing: "border-box" }}>
+    <div
+      ref={dialogRef}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="challenge-gate-title"
+      style={{ padding: "var(--page-padding)", display: "flex", flexDirection: "column", height: "100%", boxSizing: "border-box" }}
+    >
       <h2
+        id="challenge-gate-title"
         onClick={handleTitleClick}
         style={{ cursor: "default", userSelect: "none", fontFamily: "var(--font-serif)", fontSize: "22px", color: "var(--color-vast)", textAlign: "center", margin: "0 0 16px 0" }}
       >
@@ -258,6 +283,7 @@ function CountdownChallenge({
       )}
       <div style={{ fontSize: "40px", fontWeight: "bold", color: "var(--color-fathom)", fontVariantNumeric: "tabular-nums" }}>{timeLeft}s</div>
       <button
+        type="button"
         className="btn-primary"
         disabled={isDisabled}
         onClick={handleSubmit}
@@ -336,10 +362,12 @@ function TypingChallenge({
         onKeyDown={handleKeyDown}
         onPaste={handlePaste}
         placeholder="Type the exact text above..."
-        style={{ width: "100%", height: "100px", padding: "8px", borderRadius: "var(--radius-control)", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", color: "var(--color-vast)", resize: "none", fontFamily: "var(--font-sans)", outline: "none", boxSizing: "border-box" }}
+        aria-label="Type the confirmation paragraph"
+        style={{ width: "100%", height: "100px", padding: "8px", borderRadius: "var(--radius-control)", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", color: "var(--color-vast)", resize: "none", fontFamily: "var(--font-sans)", boxSizing: "border-box" }}
       />
       {errorMsg && <div style={{ fontSize: "12px", color: "var(--color-error-text)", marginTop: "8px", fontWeight: 500 }}>{errorMsg}</div>}
       <button
+        type="button"
         className="btn-primary"
         disabled={isDisabled}
         onClick={handleSubmit}
@@ -466,6 +494,7 @@ function PatternChallenge({
           <div style={{ position: "absolute", inset: 0, background: "rgba(255,255,255,0.85)", backdropFilter: "blur(2px)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", zIndex: 10, borderRadius: "var(--radius-control)" }}>
             <div style={{ color: "var(--color-error-text)", fontWeight: 600, marginBottom: "12px", fontSize: "14px", textAlign: "center" }}>Incorrect pattern!</div>
             <button
+              type="button"
               className="btn-primary"
               disabled={submitting}
               onClick={() => { setShowError(false); setErrorBlock(null); startLevel(1, true); }}
@@ -476,14 +505,19 @@ function PatternChallenge({
           </div>
         )}
         {Array.from({ length: 9 }).map((_, i) => (
-          <div
+          <button
             key={i}
+            type="button"
+            aria-label={`Pattern cell ${i + 1}`}
+            aria-pressed={activeBlock === i}
+            disabled={showError || levelSuccess || submitting}
             onClick={() => handleBlockClick(i)}
             style={{
+              padding: 0,
               width: "64px", height: "64px", borderRadius: "var(--radius-control)",
               background: errorBlock === i ? "var(--color-pulse)" : (activeBlock === i ? "var(--color-fathom)" : "var(--color-surface)"),
               border: errorBlock === i ? "1px solid var(--color-pulse)" : (activeBlock === i ? "1px solid var(--color-fathom)" : "1px solid var(--color-neutral-200)"),
-              cursor: (playing || showError) ? "default" : "pointer",
+              cursor: (playing || showError || levelSuccess || submitting) ? "default" : "pointer",
               transition: "background 0.1s, transform 0.05s",
               transform: (activeBlock === i || errorBlock === i) ? "scale(0.95)" : "scale(1)"
             }}
@@ -603,6 +637,7 @@ function MathChallenge({
           type="text"
           inputMode="numeric"
           pattern="[0-9-]*"
+          aria-label="Math challenge answer"
           value={input}
           disabled={showError || submitting}
           onChange={e => {
@@ -611,7 +646,7 @@ function MathChallenge({
               setInput(val);
             }
           }}
-          style={{ width: "120px", fontSize: "24px", padding: "12px", textAlign: "center", borderRadius: "var(--radius-control)", border: showError ? "1px solid var(--color-error-border)" : "1px solid var(--color-neutral-200)", background: "var(--color-surface)", outline: "none", fontWeight: 600, color: showError ? "var(--color-error-text)" : "var(--color-vast)", animation: shake ? "shake 0.2s ease-in-out 0s 2" : "none", transition: "border 0.2s, color 0.2s" }}
+          style={{ width: "120px", fontSize: "24px", padding: "12px", textAlign: "center", borderRadius: "var(--radius-control)", border: showError ? "1px solid var(--color-error-border)" : "1px solid var(--color-neutral-200)", background: "var(--color-surface)", fontWeight: 600, color: showError ? "var(--color-error-text)" : "var(--color-vast)", animation: shake ? "shake 0.2s ease-in-out 0s 2" : "none", transition: "border 0.2s, color 0.2s" }}
           autoFocus
         />
         <button type="submit" disabled={!isAnswerReady} style={{ display: "none" }}>Submit</button>
@@ -648,7 +683,8 @@ function ReflectionChallenge({
         value={input}
         onChange={e => setInput(e.target.value)}
         placeholder="Be honest with yourself..."
-        style={{ width: "100%", height: "140px", padding: "12px", borderRadius: "var(--radius-control)", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", color: "var(--color-vast)", resize: "none", fontFamily: "var(--font-sans)", outline: "none", boxSizing: "border-box", fontSize: "14px", lineHeight: "1.5" }}
+        aria-label="Reason for ending session"
+        style={{ width: "100%", height: "140px", padding: "12px", borderRadius: "var(--radius-control)", border: "1px solid var(--color-neutral-200)", background: "var(--color-surface)", color: "var(--color-vast)", resize: "none", fontFamily: "var(--font-sans)", boxSizing: "border-box", fontSize: "14px", lineHeight: "1.5" }}
       />
       
       <div style={{ marginTop: "12px", background: "var(--color-surface)", padding: "12px", borderRadius: "var(--radius-card)" }}>
@@ -670,6 +706,7 @@ function ReflectionChallenge({
       </div>
 
       <button
+        type="button"
         className="btn-primary"
         disabled={isDisabled}
         onClick={handleSubmit}

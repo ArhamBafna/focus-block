@@ -5,11 +5,21 @@ import { CheckCircle, SpinnerGap, WarningCircle } from "@phosphor-icons/react";
 import { ipc, AppSettings, APP_VERSION } from "../lib/ipc";
 import { ListLoadError, ListLoading, useLoadState } from "../components/LoadState";
 
-function Toggle({ checked, onChange }: { checked: boolean; onChange: () => void }) {
+export function Toggle({
+  checked,
+  onChange,
+  ariaLabel,
+}: {
+  checked: boolean;
+  onChange: () => void;
+  ariaLabel: string;
+}) {
   return (
     <button
+      type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={ariaLabel}
       onClick={onChange}
       style={{
         position: "relative",
@@ -205,6 +215,7 @@ export default function Settings() {
               <select
                 value={settings.stop_challenge}
                 onChange={changeStopChallenge}
+                aria-label="Session stop challenge"
                 style={{
                   width: "100%",
                   padding: "6px 10px",
@@ -215,7 +226,6 @@ export default function Settings() {
                   fontSize: "13px",
                   fontFamily: "var(--font-sans)",
                   cursor: "pointer",
-                  outline: "none",
                 }}
               >
                 <option value="none">None</option>
@@ -237,6 +247,7 @@ export default function Settings() {
                 control={
                   <Toggle
                     checked={settings.stop_challenge_lockdown}
+                    ariaLabel="Require stop challenge in Lockdown sessions"
                     onChange={toggleLockdownChallenge}
                   />
                 }
@@ -247,6 +258,7 @@ export default function Settings() {
                 control={
                   <Toggle
                     checked={settings.stop_challenge_focus}
+                    ariaLabel="Require stop challenge in Focus sessions"
                     onChange={toggleFocusChallenge}
                   />
                 }
@@ -263,6 +275,7 @@ export default function Settings() {
                   <select
                     value={settings.challenge_countdown_duration}
                     onChange={changeCountdownDuration}
+                    aria-label="Countdown timer duration"
                     style={{
                       padding: "6px 10px",
                       borderRadius: "var(--radius-control)",
@@ -272,7 +285,6 @@ export default function Settings() {
                       fontSize: "13px",
                       fontFamily: "var(--font-sans)",
                       cursor: "pointer",
-                      outline: "none",
                     }}
                   >
                     <option value={15}>15s</option>
@@ -288,6 +300,7 @@ export default function Settings() {
                 control={
                   <Toggle
                     checked={settings.challenge_countdown_breathing}
+                    ariaLabel="Breathing exercises during countdown"
                     onChange={toggleCountdownBreathing}
                   />
                 }

@@ -19,18 +19,19 @@ vi.mock("../lib/app-picker", () => ({
 vi.mock("framer-motion", async (importOriginal) => {
   const actual = await importOriginal<typeof import("framer-motion")>();
   const MotionDiv = actual.motion.div;
+  const WrappedMotionDiv = ({ transition, ...props }: React.ComponentProps<typeof MotionDiv>) => (
+    <MotionDiv
+      {...props}
+      transition={transition}
+      data-motion-transition={transition ? JSON.stringify(transition) : undefined}
+    />
+  );
   return {
     ...actual,
     motion: new Proxy(actual.motion, {
       get(target, prop, receiver) {
         if (prop === "div") {
-          return ({ transition, ...props }: React.ComponentProps<typeof MotionDiv>) => (
-            <MotionDiv
-              {...props}
-              transition={transition}
-              data-motion-transition={transition ? JSON.stringify(transition) : undefined}
-            />
-          );
+          return WrappedMotionDiv;
         }
         return Reflect.get(target, prop, receiver);
       },
@@ -198,21 +199,66 @@ describe("AppPickerModal warm styling and behavior", () => {
     expect(search.className).toContain("var(--color-vast)");
     expect(search.className).toContain("var(--color-fathom)");
 
-    const discordRow = screen.getByText("Discord").closest("div.cursor-pointer") as HTMLElement;
-    const slackRow = screen.getByText("Slack").closest("div.cursor-pointer") as HTMLElement;
+    const discordRow = screen.getByRole("button", { name: "Discord" });
+    const slackRow = screen.getByRole("button", { name: "Slack" });
+    expect(discordRow.getAttribute("aria-pressed")).toBe("true");
+    expect(slackRow.getAttribute("aria-pressed")).toBe("false");
     expect(discordRow.className).toContain("var(--color-accent-50)");
     expect(discordRow.className).toContain("var(--color-fathom)");
     expect(slackRow.className).toContain("var(--color-surface)");
     expect(slackRow.className).toContain("var(--color-border)");
 
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(screen.getByRole("textbox", { name: "Search apps" })).toBeTruthy();
+
     fireEvent.click(slackRow);
     expect(handleToggle).toHaveBeenCalledWith(unblockedApp);
 
-    const closeBtn = panel.querySelector("button") as HTMLButtonElement;
+    const closeBtn = screen.getByRole("button", { name: "Close application picker" });
     fireEvent.click(closeBtn);
     expect(handleClose).toHaveBeenCalledTimes(1);
 
     expect(container.innerHTML).not.toMatch(FORBIDDEN_DARK_OR_NEON_RE);
+  });
+
+  it("closes on Escape, traps Tab/Shift+Tab focus, and restores trigger focus on close", async () => {
+    listInstalledApps.mockResolvedValue([app("Alpha", "C:\\Apps\\alpha.exe")]);
+    getAppIcon.mockResolvedValue(null);
+
+    const trigger = document.createElement("button");
+    trigger.textContent = "Add Apps";
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const handleClose = vi.fn();
+    const { rerender } = render(
+      <AppPickerModal isOpen onClose={handleClose} onToggleApp={vi.fn()} blockedApps={[]} />
+    );
+
+    const closeBtn = screen.getByRole("button", { name: "Close application picker" });
+    const searchInput = screen.getByRole("textbox", { name: "Search apps" });
+    const alphaBtn = await screen.findByRole("button", { name: "Alpha" });
+
+    expect(document.activeElement).toBe(searchInput);
+
+    // Shift+Tab from first element wraps to last focusable element
+    closeBtn.focus();
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(alphaBtn);
+
+    // Tab from last element wraps to first focusable element
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(closeBtn);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(handleClose).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <AppPickerModal isOpen={false} onClose={handleClose} onToggleApp={vi.fn()} blockedApps={[]} />
+    );
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
   });
 
   it("renders error state with semantic error tokens", async () => {

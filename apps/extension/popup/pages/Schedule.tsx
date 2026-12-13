@@ -217,7 +217,7 @@ export default function Schedule() {
           <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
             <button type="button" onClick={() => setEndMode("never")} aria-pressed={endMode === "never"} style={{ ...presetButtonStyle, background: endMode === "never" ? "var(--color-dawn)" : "var(--color-lumen)", borderColor: endMode === "never" ? "var(--color-vast)" : "var(--color-lumen-dark)" }}>Never</button>
             <button type="button" onClick={() => setEndMode("on")} aria-pressed={endMode === "on"} style={{ ...presetButtonStyle, background: endMode === "on" ? "var(--color-dawn)" : "var(--color-lumen)", borderColor: endMode === "on" ? "var(--color-vast)" : "var(--color-lumen-dark)" }}>On date</button>
-            {endMode === "on" && <input type="date" value={endsOn} min={localDateKey()} onChange={(e) => setEndsOn(e.target.value)} required style={{ ...inputStyle, flex: 1, minWidth: 0 }} />}
+            {endMode === "on" && <input type="date" aria-label="Schedule end date" value={endsOn} min={localDateKey()} onChange={(e) => setEndsOn(e.target.value)} required style={{ ...inputStyle, flex: 1, minWidth: 0 }} />}
           </div>
         </div>
 
@@ -287,7 +287,7 @@ export default function Schedule() {
 
 const labelStyle = { display: "flex", flexDirection: "column" as const, gap: "5px", fontSize: "11px", color: "var(--color-neutral-500)", fontWeight: 600 };
 const sectionLabelStyle = { marginBottom: "6px", fontSize: "11px", color: "var(--color-neutral-500)", fontWeight: 600 };
-const inputStyle = { width: "100%", padding: "9px 10px", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-control)", background: "var(--color-lumen)", color: "var(--color-vast)", fontFamily: "var(--font-sans)", fontSize: "13px", outline: "none", boxSizing: "border-box" as const };
+const inputStyle = { width: "100%", padding: "9px 10px", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-control)", background: "var(--color-lumen)", color: "var(--color-vast)", fontFamily: "var(--font-sans)", fontSize: "13px", boxSizing: "border-box" as const };
 const formStyle = { background: "var(--color-surface)", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-card)", padding: "14px", marginBottom: "16px" };
 const presetButtonStyle = { border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-control)", color: "var(--color-vast)", padding: "6px 8px", fontFamily: "var(--font-sans)", fontSize: "11px", fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap" as const };
 const dayButtonStyle = { height: "29px", border: "1px solid var(--color-lumen-dark)", borderRadius: "var(--radius-control)", fontFamily: "var(--font-sans)", fontSize: "12px", fontWeight: 700, cursor: "pointer" };
