@@ -54,7 +54,7 @@ Single-context: `GLOSSARY.md` + `docs/adr/` at the repo root, written by `/domai
   - Specs: `tests/e2e/specs/` (`01-focus-blocking`, `02-lockdown-whitelist`, `03-schedule`, `04-presets-and-challenges`)
 - Extension Unit: `cd apps/extension && npm test`
   - Background: `apps/extension/background/__tests__/` (`rules`, `schedule`, `scheduled-stop-suppression`, `session-brain`)
-  - Popup: `apps/extension/popup/lib/__tests__/` (`ipc`, `schedule-crud`, `storage`)
+  - Popup: `apps/extension/popup/` (`lib/__tests__/ipc`, `lib/__tests__/schedule-crud`, `lib/__tests__/singleFlight`, `lib/__tests__/storage`, `components/__tests__/ChallengeGate`, `pages/__tests__/Whitelist`)
 - Desktop UI: `cd apps/desktop && npm test`
   - `apps/desktop/src/pages/Home.test.tsx`, `apps/desktop/src/lib/ipc.*.test.ts`
 - Rust Backend: `cargo test --workspace`

@@ -27,7 +27,12 @@ pub fn normalize_domain(input: &str) -> Option<String> {
             domain = stripped.to_string();
         }
     }
-    if domain.is_empty() || domain.contains(' ') || !domain.contains('.') {
+    if domain.is_empty()
+        || !domain.contains('.')
+        || !domain
+            .bytes()
+            .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-'))
+    {
         return None;
     }
     Some(domain)
@@ -129,5 +134,7 @@ mod tests {
         assert_eq!(normalize_domain_or_wildcard("*e"), None);
         assert_eq!(normalize_domain_or_wildcard("*abc"), None);
         assert_eq!(normalize_domain_or_wildcard("*bad space"), None);
+        assert_eq!(normalize_domain_or_wildcard("a!b.com"), None);
+        assert_eq!(normalize_domain("a!b.com"), None);
     }
 }

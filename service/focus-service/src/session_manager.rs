@@ -465,21 +465,23 @@ impl SessionManager {
                 if let Err(message) = validate_schedule(&schedule, &schedules) {
                     return IpcResponse::Err { message };
                 }
-                // A schedule that is already inside its window would take over
-                // on the next tick, ending the running session with no stop
-                // challenge. The extension refuses the same case (issue #96).
-                if self.active_session.is_some()
-                    && schedule_is_active_at(&schedule, &chrono::Local::now()).is_some()
-                {
-                    return IpcResponse::Err {
-                        message: "Cannot create an immediately active schedule while a focus session is running. Stop the session first.".into(),
-                    };
+                // A schedule whose window is active or starts before the running
+                // session ends would take over on a tick, ending the session
+                // with no stop challenge.
+                let now_local = self.now_utc().with_timezone(&chrono::Local);
+                if let Some(session) = &self.active_session {
+                    if schedule_overlaps_active_session(&schedule, session, &now_local) {
+                        return IpcResponse::Err {
+                            message: "Cannot create an immediately active schedule or one overlapping an active focus session. Stop the session first.".into(),
+                        };
+                    }
                 }
                 match self.store.create_schedule(&schedule) {
                     Ok(()) => {
                         let now_utc = self.now_utc();
                         let now_local = now_utc.with_timezone(&chrono::Local);
                         if let Err(e) = self.evaluate_schedules_at(&now_local, &now_utc) {
+                            let _ = self.store.delete_schedule(&schedule.id);
                             return IpcResponse::Err {
                                 message: e.to_string(),
                             };
@@ -498,6 +500,14 @@ impl SessionManager {
                 };
                 if let Err(message) = validate_schedule(&schedule, &schedules) {
                     return IpcResponse::Err { message };
+                }
+                let now_local = self.now_utc().with_timezone(&chrono::Local);
+                if let Some(session) = &self.active_session {
+                    if schedule_overlaps_active_session(&schedule, session, &now_local) {
+                        return IpcResponse::Err {
+                            message: "Cannot move a schedule into an active focus session window. Stop the session first.".into(),
+                        };
+                    }
                 }
                 if let Err(e) = self.store.update_schedule(&schedule) {
                     return store_error(e);
@@ -784,13 +794,19 @@ impl SessionManager {
     }
 
     fn delete_schedule(&mut self, id: &str) -> IpcResponse {
-        if let Err(e) = self.store.delete_schedule(id) {
-            return store_error(e);
-        }
         let previous = self.schedule_suppressed_until.remove(id);
-        if let Err(e) = self.persist_suppressions() {
+        if previous.is_some() {
+            if let Err(e) = self.persist_suppressions() {
+                if let Some(until) = previous {
+                    self.schedule_suppressed_until.insert(id.to_string(), until);
+                }
+                return store_error(e);
+            }
+        }
+        if let Err(e) = self.store.delete_schedule(id) {
             if let Some(until) = previous {
                 self.schedule_suppressed_until.insert(id.to_string(), until);
+                let _ = self.persist_suppressions();
             }
             return store_error(e);
         }
@@ -817,13 +833,7 @@ impl SessionManager {
             return IpcResponse::Err { message };
         }
 
-        if let Err(error) = self.app_enforcer.clear() {
-            return IpcResponse::Err {
-                message: format!("Could not remove app enforcement: {error}"),
-            };
-        }
-
-        if let Some(sched_id) = &session.scheduled_schedule_id {
+        let previous_suppression = if let Some(sched_id) = &session.scheduled_schedule_id {
             let suppressed_until = session
                 .started_at
                 .checked_add_signed(Duration::seconds(session.planned_duration_sec as i64))
@@ -841,11 +851,29 @@ impl SessionManager {
                     }
                 }
                 return IpcResponse::Err {
-                    message: format!(
-                        "App enforcement was removed but suppression persistence failed: {error}"
-                    ),
+                    message: format!("Could not persist schedule suppression: {error}"),
                 };
             }
+            Some((sched_id.clone(), previous))
+        } else {
+            None
+        };
+
+        if let Err(error) = self.app_enforcer.clear() {
+            if let Some((sched_id, previous)) = previous_suppression {
+                match previous {
+                    Some(prev) => {
+                        self.schedule_suppressed_until.insert(sched_id, prev);
+                    }
+                    None => {
+                        self.schedule_suppressed_until.remove(&sched_id);
+                    }
+                }
+                let _ = self.persist_suppressions();
+            }
+            return IpcResponse::Err {
+                message: format!("Could not remove app enforcement: {error}"),
+            };
         }
 
         session.end_at(focus_core::session::SessionEndReason::Stopped, now);
@@ -1609,6 +1637,76 @@ pub fn parse_time_hh_mm(value: &str) -> Option<(u32, u32)> {
     } else {
         None
     }
+}
+
+pub fn schedule_overlaps_active_session(
+    schedule: &Schedule,
+    session: &Session,
+    now: &chrono::DateTime<chrono::Local>,
+) -> bool {
+    use chrono::Datelike;
+    if schedule_is_active_at(schedule, now).is_some() {
+        return true;
+    }
+    if session.planned_duration_sec == 0 {
+        return true;
+    }
+    let session_end_utc = session.started_at + Duration::seconds(session.planned_duration_sec as i64);
+    let now_utc = now.with_timezone(&Utc);
+    for offset in 0..8 {
+        let candidate = *now + Duration::days(offset);
+        let day_of_week = candidate.weekday().num_days_from_sunday() as u8;
+        if !schedule.days_of_week.contains(&day_of_week) {
+            continue;
+        }
+        let today_key = format!(
+            "{:04}-{:02}-{:02}",
+            candidate.year(),
+            candidate.month(),
+            candidate.day()
+        );
+        if let Some(ends_on) = &schedule.ends_on {
+            if &today_key > ends_on {
+                continue;
+            }
+        }
+        let Some((sh, sm)) = parse_time_hh_mm(&schedule.start_time) else {
+            continue;
+        };
+        let Some((eh, em)) = parse_time_hh_mm(&schedule.end_time) else {
+            continue;
+        };
+        let Some(start_time) = chrono::NaiveTime::from_hms_opt(sh, sm, 0) else {
+            continue;
+        };
+        let Some(end_time) = chrono::NaiveTime::from_hms_opt(eh, em, 0) else {
+            continue;
+        };
+        if start_time >= end_time {
+            continue;
+        }
+        let date = candidate.date_naive();
+        let Some(start_utc) = date
+            .and_time(start_time)
+            .and_local_timezone(chrono::Local)
+            .earliest()
+            .map(|dt| dt.with_timezone(&Utc))
+        else {
+            continue;
+        };
+        let Some(end_utc) = date
+            .and_time(end_time)
+            .and_local_timezone(chrono::Local)
+            .earliest()
+            .map(|dt| dt.with_timezone(&Utc))
+        else {
+            continue;
+        };
+        if end_utc > now_utc && start_utc < session_end_utc {
+            return true;
+        }
+    }
+    false
 }
 
 pub fn schedule_is_active_at(

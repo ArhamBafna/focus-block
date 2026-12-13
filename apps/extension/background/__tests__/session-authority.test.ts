@@ -483,9 +483,13 @@ describe("popup never writes chrome.storage.local directly", () => {
     await ipc.stopSession();
     await ipc.clearHistory();
 
-    // Every storage write happened inside the worker, triggered by runtime.sendMessage
+    expect(setSpy).toHaveBeenCalled();
     expect(sendSpy.mock.calls.length).toBeGreaterThanOrEqual(10);
-    // Verify none of the calls came directly from popup without sendMessage
+    // Every storage write must occur after at least one runtime.sendMessage dispatch,
+    // never before any message (which would indicate a direct popup storage write).
+    expect(Math.min(...setSpy.mock.invocationCallOrder)).toBeGreaterThan(
+      Math.min(...sendSpy.mock.invocationCallOrder)
+    );
     const messageTypes = sendSpy.mock.calls.map((call) => (call[0] as { type?: string }).type);
     expect(messageTypes).toEqual(
       expect.arrayContaining([
@@ -501,6 +505,5 @@ describe("popup never writes chrome.storage.local directly", () => {
         "history:clear",
       ])
     );
-    expect(setSpy).toHaveBeenCalled();
   });
 });

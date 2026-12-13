@@ -193,6 +193,29 @@ function Get-FocusSetupStatus {
 
     if (-not (Test-Path -LiteralPath $dataDir)) {
         $missing.Add("FocusBlock data folder ($dataDir)")
+    } else {
+        $aclHardened = $false
+        try {
+            $acl = Get-Acl -LiteralPath $dataDir -ErrorAction Stop
+            if ($acl.AreAccessRulesProtected) {
+                $writeMask = [System.Security.AccessControl.FileSystemRights]::Write `
+                    -bor [System.Security.AccessControl.FileSystemRights]::Modify `
+                    -bor [System.Security.AccessControl.FileSystemRights]::FullControl
+                $permissive = $acl.Access | Where-Object {
+                    $_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow -and
+                    ($_.FileSystemRights -band $writeMask) -ne 0 -and
+                    $_.IdentityReference.Value -match '(^|\\)(Users|Everyone)$'
+                }
+                if (-not $permissive) {
+                    $aclHardened = $true
+                }
+            }
+        } catch {
+            $aclHardened = $false
+        }
+        if (-not $aclHardened) {
+            $missing.Add("FocusBlock data folder permissions ($dataDir is not hardened)")
+        }
     }
 
     return [pscustomobject]@{

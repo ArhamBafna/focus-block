@@ -147,8 +147,8 @@ impl Session {
     ///
     /// Records the end timestamp and terminal status in one step. Returns
     /// `false` (and changes nothing) when the session already ended, making
-    /// double-end impossible. Also clears any active temporary allows so they
-    /// never outlive the session.
+    /// double-end impossible. Temporary allows remain on the record for
+    /// history while active enforcement ignores ended sessions.
     pub fn end(&mut self, reason: SessionEndReason) -> bool {
         self.end_at(reason, Utc::now())
     }
@@ -162,7 +162,6 @@ impl Session {
             SessionEndReason::Stopped => SessionStatus::Stopped,
         };
         self.ended_at = Some(now);
-        self.temporary_allows.clear();
         true
     }
 }
@@ -270,5 +269,22 @@ mod tests {
         assert_eq!(value["status"], "stopped");
         assert!(value["ended_at"].is_string());
         assert!(value["started_at"].is_string());
+    }
+
+    #[test]
+    fn ended_session_retains_temporary_allows_for_history() {
+        let mut session = sample_session();
+        let now = Utc::now();
+        session.temporary_allows.push(TemporaryAllowRecord {
+            id: "allow-1".into(),
+            domain: "docs.rs".into(),
+            reason: "check crate docs".into(),
+            duration_sec: 300,
+            created_at: now,
+            expires_at: now + chrono::Duration::minutes(5),
+        });
+        assert!(session.end_at(SessionEndReason::Stopped, now));
+        assert_eq!(session.temporary_allows.len(), 1);
+        assert_eq!(session.temporary_allows[0].reason, "check crate docs");
     }
 }

@@ -10,6 +10,13 @@ import {
 import { Clock, Plus, Trash } from "@phosphor-icons/react";
 import { ListEmpty, ListLoadError, ListLoading, useLoadState } from "../components/LoadState";
 
+export function hasExpiredTemporaryAllow(
+  entries: Pick<TemporaryAllowEntry, "expires_at">[],
+  now: number
+): boolean {
+  return entries.some((entry) => entry.expires_at <= now);
+}
+
 export function shouldRefreshWhitelistOnStorageChange(
   changes: Record<string, unknown>,
   area: chrome.storage.AreaName
@@ -109,6 +116,7 @@ export function TemporaryAllowModal({
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  const domainInputRef = useRef<HTMLInputElement>(null);
   const onCancelRef = useRef(onCancel);
   onCancelRef.current = onCancel;
   const submittingRef = useRef(submitting);
@@ -126,6 +134,12 @@ export function TemporaryAllowModal({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (step === "form") {
+      domainInputRef.current?.focus();
+    }
+  }, [step]);
 
   return (
     <div
@@ -162,6 +176,7 @@ export function TemporaryAllowModal({
             Choose the site, how long to allow it, and why you need it.
           </p>
           <input
+            ref={domainInputRef}
             type="text"
             value={domain}
             onChange={(e) => onDomainChange(e.target.value)}
@@ -225,6 +240,7 @@ export default function Whitelist() {
   const [submittingTemp, setSubmittingTemp] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
+  const refreshingExpiryRef = useRef(false);
   const { phase, loadError, runLoad, retryLoad } = useLoadState(setError);
 
   const fetchWhitelistData = useCallback(
@@ -275,6 +291,16 @@ export default function Whitelist() {
       setTempStep("form");
     }
   }, [now, tempAttempt, tempStep]);
+
+  useEffect(() => {
+    if (!hasExpiredTemporaryAllow(temporaryAllows, now)) {
+      refreshingExpiryRef.current = false;
+      return;
+    }
+    if (refreshingExpiryRef.current) return;
+    refreshingExpiryRef.current = true;
+    void fetchDomains();
+  }, [fetchDomains, now, temporaryAllows]);
 
   const closeTempModal = () => {
     setTempStep(null);

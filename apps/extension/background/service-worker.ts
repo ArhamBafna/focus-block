@@ -464,6 +464,37 @@ export function getCurrentSchedule(schedules: Schedule[], now = new Date()): Sch
   }) ?? null;
 }
 
+export function scheduleOverlapsSession(
+  schedule: Schedule,
+  active: ActiveSessionRecord,
+  now = new Date()
+): boolean {
+  if (getCurrentSchedule([schedule], now) !== null) return true;
+  const sessionEndMs =
+    typeof active.ends_at === "number"
+      ? active.ends_at
+      : active.planned_duration_sec > 0
+        ? Date.parse(active.started_at) + active.planned_duration_sec * 1000
+        : Number.POSITIVE_INFINITY;
+  if (!Number.isFinite(sessionEndMs) && active.planned_duration_sec === 0) {
+    // Indefinite session: any upcoming schedule window would supersede it.
+    return true;
+  }
+  const nowMs = now.getTime();
+  for (let offset = 0; offset < 8; offset += 1) {
+    const day = new Date(now);
+    day.setDate(day.getDate() + offset);
+    if (!scheduleRunsOn(schedule, day)) continue;
+    const start = getScheduleBoundary(schedule, "start_time", day);
+    const end = getScheduleBoundary(schedule, "end_time", day);
+    if (!start || !end) continue;
+    if (end.getTime() > nowMs && start.getTime() < sessionEndMs) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function getScheduleBoundary(schedule: Schedule, key: "start_time" | "end_time", day: Date): Date | null {
   const minutes = parseTime(schedule[key]);
   if (minutes === null) return null;
@@ -1459,9 +1490,9 @@ export async function createSchedule(params: {
     };
 
     const active = await storageGet("active_session");
-    if (active && active.status === "active" && getCurrentSchedule([schedule]) !== null) {
+    if (active && active.status === "active" && scheduleOverlapsSession(schedule, active)) {
       throw new Error(
-        "Cannot create an immediately active schedule while a focus session is running. Stop the session first."
+        "Cannot create a schedule that overlaps an active window while a focus session is running. Stop the session first."
       );
     }
 
@@ -1513,9 +1544,9 @@ export async function updateSchedule(params: {
       ends_on: endsOn,
     };
 
-    if (active && active.status === "active" && getCurrentSchedule([updated]) !== null) {
+    if (active && active.status === "active" && scheduleOverlapsSession(updated, active)) {
       throw new Error(
-        "Cannot move a schedule into an active window while a focus session is running. Stop the session first."
+        "Cannot move a schedule into an active focus session window. Stop the session first."
       );
     }
 
