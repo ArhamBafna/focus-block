@@ -153,7 +153,7 @@ export default function Schedule() {
       <form onSubmit={saveSchedule} style={formStyle}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px" }}>
           <span style={{ fontSize: "13px", fontWeight: 700, color: "var(--color-vast)" }}>
-            {editingId ? "Edit focus block" : "New focus block"}
+            {editingId ? "Edit Focus Block" : "New Focus Block"}
           </span>
           {editingId && (
             <button type="button" onClick={resetForm} style={quietButtonStyle} aria-label="Cancel editing schedule">
@@ -276,7 +276,7 @@ export default function Schedule() {
           style={{ ...primaryButtonStyle, cursor: saving ? "wait" : "pointer", opacity: saving ? 0.7 : 1 }}
         >
           {editingId ? <PencilSimple size={15} weight="bold" /> : <Plus size={15} weight="bold" />}
-          {editingId ? "Save changes" : "Add schedule"}
+          {editingId ? "Save Changes" : "Add Schedule"}
         </button>
       </form>
 

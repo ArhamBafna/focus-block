@@ -22,8 +22,7 @@ test.describe('Journey 4: Presets, Settings & Stop Challenges', () => {
     // 3. Return to Focus page and start a lockdown session (lockdown challenges are enabled by default)
     const focusNav = popupPage.locator('a[title="Focus"]');
     await focusNav.click();
-    await popupPage.locator('button', { hasText: /lockdown/i }).click();
-    await popupPage.locator('button', { hasText: /^Start$/i }).click();
+    await popupPage.locator('button', { hasText: /^Lockdown$/ }).click();
     await expect(popupPage.locator('h1')).toContainText(/Lockdown Mode Active/i);
 
     // 4. Click Stop Session -> ChallengeGate should appear!

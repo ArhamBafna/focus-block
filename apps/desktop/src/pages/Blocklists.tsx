@@ -415,7 +415,7 @@ export default function Blocklists() {
             <File size={16} weight="bold" /> Select .exe
           </button>
           <button type="button" onClick={openStorePicker} disabled={appActionLoading} style={appButtonStyle}>
-            <WindowsLogo size={16} weight="bold" /> Select Store app
+            <WindowsLogo size={16} weight="bold" /> Select Store App
           </button>
         </div>
 
@@ -441,7 +441,7 @@ export default function Blocklists() {
                   ))}
                 </select>
                 <button type="button" onClick={addSelectedStoreApp} disabled={!selectedPackageFamily || appActionLoading} style={{ ...appButtonStyle, background: "var(--color-vast)", color: "var(--color-lumen)", borderColor: "var(--color-vast)" }}>
-                  <Plus size={15} weight="bold" /> Add app
+                  <Plus size={15} weight="bold" /> Add App
                 </button>
               </>
             )}

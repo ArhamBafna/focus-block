@@ -12,7 +12,7 @@ test.describe('Journey 1: Focus Session & Real Web Blocking', () => {
     extensionId,
   }) => {
     // 1. Initial State: popup is ready
-    await expect(popupPage.locator('h1')).toContainText(/ready to focus/i);
+    await expect(popupPage.locator('h1')).toContainText('Ready to Focus?');
 
     // 2. Navigate to Blocklists page
     const blockNav = popupPage.locator('a[title="Block"]');
@@ -30,16 +30,12 @@ test.describe('Journey 1: Focus Session & Real Web Blocking', () => {
     // 4. Return to Focus (Home) page
     const focusNav = popupPage.locator('a[title="Focus"]');
     await focusNav.click();
-    await expect(popupPage.locator('h1')).toContainText(/ready to focus/i);
+    await expect(popupPage.locator('h1')).toContainText('Ready to Focus?');
 
-    // 5. Start Focus Session
-    const focusBtn = popupPage.locator('button', { hasText: /^focus$/i });
+    // 5. Start Focus Session (1-step inline duration + Focus button)
+    await expect(popupPage.getByLabel('Session duration in minutes')).toHaveValue('25');
+    const focusBtn = popupPage.locator('button', { hasText: /^Focus$/ });
     await focusBtn.click();
-
-    // Verify duration input appears (default 25 minutes) and click Start
-    const startBtn = popupPage.locator('button', { hasText: /^Start$/i });
-    await expect(startBtn).toBeVisible();
-    await startBtn.click();
 
     // 6. Verify Focus Mode is active
     await expect(popupPage.locator('h1')).toContainText(/Focus Mode Active/i);
@@ -60,7 +56,7 @@ test.describe('Journey 1: Focus Session & Real Web Blocking', () => {
     await stopBtn.click();
 
     // Verify session stopped
-    await expect(popupPage.locator('h1')).toContainText(/ready to focus/i);
+    await expect(popupPage.locator('h1')).toContainText('Ready to Focus?');
 
     // 10. Re-navigate to example.com in the tab — verify it is NO LONGER redirected to the blocked page
     await tab.goto('http://example.com', { timeout: 10000 }).catch(() => {});

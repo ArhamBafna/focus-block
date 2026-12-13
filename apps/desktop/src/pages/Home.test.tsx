@@ -154,9 +154,32 @@ describe("Home phases", () => {
     polls[0].resolve(okIdle());
     await flush();
 
-    expect(screen.getByText(/ready to focus/i)).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Focus/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /lockdown/i })).toBeTruthy();
+    expect(screen.getByText("Ready to Focus?")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Focus" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Lockdown" })).toBeTruthy();
+    expect(screen.getByText("Focus blocks your Blocklist. Lockdown allows only your Allowlist.")).toBeTruthy();
+    expect(screen.queryByText(/hover over button/i)).toBeNull();
+  });
+
+  it("updates visible mode description on keyboard focus/blur as well as hover", async () => {
+    const polls = queuePolls();
+    renderHome();
+
+    polls[0].resolve(okIdle());
+    await flush();
+
+    const focusBtn = screen.getByRole("button", { name: "Focus" });
+    const lockdownBtn = screen.getByRole("button", { name: "Lockdown" });
+
+    fireEvent.focus(focusBtn);
+    expect(screen.getByText("Block sites in your Blocklist for a set time.")).toBeTruthy();
+    fireEvent.blur(focusBtn);
+    expect(screen.getByText("Focus blocks your Blocklist. Lockdown allows only your Allowlist.")).toBeTruthy();
+
+    fireEvent.focus(lockdownBtn);
+    expect(screen.getByText("Block all sites except those in your Allowlist for a set time.")).toBeTruthy();
+    fireEvent.blur(lockdownBtn);
+    expect(screen.getByText("Focus blocks your Blocklist. Lockdown allows only your Allowlist.")).toBeTruthy();
   });
 
   it("renders unreachable without any Start buttons while the daemon is down", async () => {

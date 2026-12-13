@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { Topbar } from "../App";
-import { ModeDescription } from "../pages/Home";
+import { IdleStartControls, ModeDescription } from "../pages/Home";
 import Blocklists from "../pages/Blocklists";
 import Whitelist, { TemporaryAllowModal } from "../pages/Whitelist";
 import Schedule from "../pages/Schedule";
@@ -17,7 +17,7 @@ describe("Extension popup 380px layout, wrapping, transitions, and initial state
     const html = renderToStaticMarkup(
       React.createElement(MemoryRouter, null, React.createElement(Topbar)),
     );
-    for (const label of ["Focus", "Block", "Allow", "Schedule", "History", "Settings"]) {
+    for (const label of ["Focus", "Block", "Allowlist", "Schedule", "History", "Settings"]) {
       expect(html).toContain(`title="${label}"`);
       expect(html).toContain(`>${label}<`);
     }
@@ -26,7 +26,10 @@ describe("Extension popup 380px layout, wrapping, transitions, and initial state
     expect(html).not.toContain("min-width:50px");
   });
 
-  it("wraps mode descriptions without nowrap overflow", () => {
+  it("renders visible mode descriptions without hover-only text or nowrap overflow", () => {
+    const defaultHtml = renderToStaticMarkup(
+      React.createElement(ModeDescription, { mode: null }),
+    );
     const lockdownHtml = renderToStaticMarkup(
       React.createElement(ModeDescription, { mode: "lockdown" }),
     );
@@ -34,10 +37,33 @@ describe("Extension popup 380px layout, wrapping, transitions, and initial state
       React.createElement(ModeDescription, { mode: "blocklist" }),
     );
 
-    expect(lockdownHtml).toContain("block all sites except those in allow list for a set time");
+    expect(defaultHtml).toContain("Focus blocks your Blocklist. Lockdown allows only your Allowlist.");
+    expect(defaultHtml).not.toContain("hover over button for details");
+    expect(lockdownHtml).toContain("Block all sites except those in your Allowlist for a set time.");
     expect(lockdownHtml).not.toContain("white-space:nowrap");
-    expect(blocklistHtml).toContain("block sites in blocked list for a set time");
+    expect(blocklistHtml).toContain("Block sites in your Blocklist for a set time.");
     expect(blocklistHtml).not.toContain("white-space:nowrap");
+  });
+
+  it("renders 1-step inline duration start controls with Focus and Lockdown buttons", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(IdleStartControls, {
+        durationInput: "25",
+        onDurationChange: vi.fn(),
+        actionError: null,
+        isSubmitting: false,
+        activeModeHint: null,
+        onModeHintChange: vi.fn(),
+        onStartSession: vi.fn(),
+      }),
+    );
+
+    expect(html).toContain('aria-label="Session duration in minutes"');
+    expect(html).toContain('value="25"');
+    expect(html).toContain(">Focus</button>");
+    expect(html).toContain(">Lockdown</button>");
+    expect(html).toContain('aria-describedby="mode-description"');
+    expect(html).not.toContain(">Start</button>");
   });
 
   it("renders loading states instead of flashing empty copy before initial fetch resolves", () => {

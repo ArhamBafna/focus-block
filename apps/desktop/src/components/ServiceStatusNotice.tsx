@@ -56,7 +56,7 @@ export function ServiceStatusNotice({
         <div style={{ display: "flex", alignItems: "flex-start", gap: "10px", minWidth: 0 }}>
           <Warning size={16} weight="bold" color="var(--color-warning-icon)" style={{ flexShrink: 0, marginTop: "2px" }} />
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontWeight: 600 }}>Service unreachable</div>
+            <div style={{ fontWeight: 600 }}>Service Unreachable</div>
             <div style={{ fontSize: "12px", color: "var(--color-warning-text)", marginTop: "2px" }}>
               {error
                 ? `FocusBlock service could not be reached (${error}).`

@@ -31,9 +31,33 @@ const warningBannerStyle: React.CSSProperties = {
   textAlign: "left",
 };
 
+export function ModeDescription({ mode }: { mode: "blocklist" | "lockdown" | null }) {
+  return (
+    <p
+      id="mode-description"
+      style={{
+        fontSize: "13px",
+        color: "var(--color-neutral-500)",
+        margin: "16px 0 0",
+        width: "100%",
+        maxWidth: "360px",
+        lineHeight: 1.45,
+        minHeight: "38px",
+      }}
+    >
+      {mode === "blocklist"
+        ? "Block sites in your Blocklist for a set time."
+        : mode === "lockdown"
+          ? "Block all sites except those in your Allowlist for a set time."
+          : "Focus blocks your Blocklist. Lockdown allows only your Allowlist."}
+    </p>
+  );
+}
+
 export default function Home() {
   const { status, loading, unreachable, degraded, refresh, retry } = useServiceStatus();
   const [durationInput, setDurationInput] = useState("25");
+  const [activeModeHint, setActiveModeHint] = useState<"blocklist" | "lockdown" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingChallenge, setPendingChallenge] = useState<StopChallengeView | null>(null);
   const [challengeError, setChallengeError] = useState<string | null>(null);
@@ -234,7 +258,7 @@ export default function Home() {
             "Focus Mode Active"
           )
         ) : (
-          "ready to focus?"
+          "Ready to Focus?"
         )}
       </h1>
 
@@ -354,6 +378,7 @@ export default function Home() {
             <button
               type="button"
               className="btn-primary"
+              aria-describedby="mode-description"
               onClick={() => handleStartSession("blocklist")}
               style={{
                 display: "inline-flex",
@@ -372,17 +397,22 @@ export default function Home() {
               }}
               onMouseEnter={(event) => {
                 event.currentTarget.style.opacity = "0.9";
+                setActiveModeHint("blocklist");
               }}
               onMouseLeave={(event) => {
                 event.currentTarget.style.opacity = "1";
+                setActiveModeHint(null);
               }}
+              onFocus={() => setActiveModeHint("blocklist")}
+              onBlur={() => setActiveModeHint(null)}
             >
               <Play weight="bold" size={17} />
-              focus
+              Focus
             </button>
             <button
               type="button"
               className="btn-primary"
+              aria-describedby="mode-description"
               onClick={() => handleStartSession("lockdown")}
               style={{
                 display: "inline-flex",
@@ -401,15 +431,20 @@ export default function Home() {
               }}
               onMouseEnter={(event) => {
                 event.currentTarget.style.opacity = "0.9";
+                setActiveModeHint("lockdown");
               }}
               onMouseLeave={(event) => {
                 event.currentTarget.style.opacity = "1";
+                setActiveModeHint(null);
               }}
+              onFocus={() => setActiveModeHint("lockdown")}
+              onBlur={() => setActiveModeHint(null)}
             >
               <ShieldCheck weight="bold" size={17} />
-              lockdown
+              Lockdown
             </button>
           </div>
+          <ModeDescription mode={activeModeHint} />
         </>
       )}
 

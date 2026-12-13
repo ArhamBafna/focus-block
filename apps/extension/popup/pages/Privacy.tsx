@@ -59,7 +59,7 @@ export default function Privacy() {
       </div>
 
       <div style={sectionStyle}>
-        <h2 style={headingStyle}>No servers. No accounts. No analytics.</h2>
+        <h2 style={headingStyle}>No Servers. No Accounts. No Analytics.</h2>
         <p style={bodyStyle}>
           FocusBlock has no accounts, no servers and no analytics. What it records
           about your focus sessions stays on this computer, and nothing is sent
@@ -68,9 +68,9 @@ export default function Privacy() {
       </div>
 
       <div style={sectionStyle}>
-        <h2 style={headingStyle}>What this records</h2>
+        <h2 style={headingStyle}>What This Records</h2>
         <ul style={{ margin: "0", paddingLeft: "18px" }}>
-          <li style={listItemStyle}>Your block list and allow list</li>
+          <li style={listItemStyle}>Your Blocklist and Allowlist</li>
           <li style={listItemStyle}>Temporary allow exceptions</li>
           <li style={listItemStyle}>Schedule windows you configure</li>
           <li style={listItemStyle}>Start and end times of your own sessions</li>
@@ -83,11 +83,11 @@ export default function Privacy() {
       </div>
 
       <div style={sectionStyle}>
-        <h2 style={headingStyle}>Where it lives</h2>
+        <h2 style={headingStyle}>Where It Lives</h2>
         <p style={bodyStyle}>
           On its own, everything stays in Chrome's storage inside your profile.
-          With the desktop app installed, the extension gives your block and
-          allow lists to the desktop program on this same computer, so a session
+          With the desktop app installed, the extension gives your Blocklist and
+          Allowlist to the desktop program on this same computer, so a session
           started in either place applies in both. That copy lives in a database
           the background service reads, at %ProgramData%\FocusBlock. The transfer
           is inside this computer; nothing crosses a network.
@@ -95,7 +95,7 @@ export default function Privacy() {
       </div>
 
       <div style={sectionStyle}>
-        <h2 style={headingStyle}>Who can read it</h2>
+        <h2 style={headingStyle}>Who Can Read It</h2>
         <p style={bodyStyle}>
           Browser storage is readable by any program running as your Windows
           user. The database sits in a folder the installer restricts to the
@@ -106,7 +106,7 @@ export default function Privacy() {
       </div>
 
       <div style={sectionStyle}>
-        <h2 style={headingStyle}>How the permissions are used</h2>
+        <h2 style={headingStyle}>How the Permissions Are Used</h2>
         <p style={bodyStyle}>
           <strong>Block sites</strong> — network rules that redirect blocked
           sites during a session; host access to all sites is needed because you
@@ -120,7 +120,7 @@ export default function Privacy() {
       </div>
 
       <div style={sectionStyle}>
-        <h2 style={headingStyle}>What leaves this computer</h2>
+        <h2 style={headingStyle}>What Leaves This Computer</h2>
         <p style={bodyStyle}>
           Nothing. No analytics, no crash reports, no update checks, no
           advertising, and no font or script requests to any outside service.
@@ -128,10 +128,10 @@ export default function Privacy() {
       </div>
 
       <div style={sectionStyle}>
-        <h2 style={headingStyle}>Retention and deletion</h2>
+        <h2 style={headingStyle}>Retention and Deletion</h2>
         <p style={bodyStyle}>
           Data is kept only until you remove it: clear history from the History
-          tab, remove sites from the Block/Allow tabs, delete schedules
+          tab, remove sites from the Block/Allowlist tabs, delete schedules
           anytime. Uninstalling the extension removes the browser copy. The
           machine-wide database belongs to the desktop app, so it is removed by
           uninstalling that app — not by uninstalling the extension.

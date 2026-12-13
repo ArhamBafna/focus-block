@@ -11,8 +11,8 @@ test.describe('Journey 2: Lockdown (Whitelist / Allowed Sites Only) Mode', () =>
     popupPage,
     extensionId,
   }) => {
-    // 1. Navigate to Allow page
-    const allowNav = popupPage.locator('a[title="Allow"]');
+    // 1. Navigate to Allowlist page
+    const allowNav = popupPage.locator('a[title="Allowlist"]');
     await allowNav.click();
 
     // 2. Add "example.com" to the whitelist
@@ -27,15 +27,10 @@ test.describe('Journey 2: Lockdown (Whitelist / Allowed Sites Only) Mode', () =>
     const focusNav = popupPage.locator('a[title="Focus"]');
     await focusNav.click();
 
-    // 4. Click the "lockdown" button
-    const lockdownBtn = popupPage.locator('button', { hasText: /lockdown/i });
+    // 4. Click the "Lockdown" button (1-step start with inline duration)
+    const lockdownBtn = popupPage.locator('button', { hasText: /^Lockdown$/ });
     await expect(lockdownBtn).toBeVisible();
     await lockdownBtn.click();
-
-    // Click "Start"
-    const startBtn = popupPage.locator('button', { hasText: /^Start$/i });
-    await expect(startBtn).toBeVisible();
-    await startBtn.click();
 
     // 5. Verify Lockdown Mode is active
     await expect(popupPage.locator('h1')).toContainText(/Lockdown Mode Active/i);
@@ -56,7 +51,7 @@ test.describe('Journey 2: Lockdown (Whitelist / Allowed Sites Only) Mode', () =>
     // 8. Stop the lockdown session
     const stopBtn = popupPage.locator('button', { hasText: /Stop Session/i });
     await stopBtn.click();
-    await expect(popupPage.locator('h1')).toContainText(/ready to focus/i);
+    await expect(popupPage.locator('h1')).toContainText('Ready to Focus?');
 
     await tab.close();
   });

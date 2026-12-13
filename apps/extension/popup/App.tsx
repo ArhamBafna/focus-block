@@ -12,7 +12,7 @@ import "./App.css";
 const navItems = [
   { path: "/", label: "Focus", icon: <Timer size={18} weight="bold" /> },
   { path: "/blocklists", label: "Block", icon: <Shield size={18} weight="bold" /> },
-  { path: "/whitelist", label: "Allow", icon: <ListChecks size={18} weight="bold" /> },
+  { path: "/allowlist", label: "Allowlist", icon: <ListChecks size={18} weight="bold" /> },
   { path: "/schedule", label: "Schedule", icon: <CalendarDots size={18} weight="bold" /> },
   { path: "/history", label: "History", icon: <ClockCounterClockwise size={18} weight="bold" /> },
   { path: "/settings", label: "Settings", icon: <Gear size={18} weight="bold" /> },
@@ -141,6 +141,7 @@ function App() {
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/blocklists" element={<Blocklists />} />
+            <Route path="/allowlist" element={<Whitelist />} />
             <Route path="/whitelist" element={<Whitelist />} />
             <Route path="/schedule" element={<Schedule />} />
             <Route path="/history" element={<History />} />

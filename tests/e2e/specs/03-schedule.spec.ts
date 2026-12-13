@@ -49,7 +49,7 @@ test.describe('Journey 3: Scheduled Focus Windows', () => {
     await everyDayBtn.click();
 
     // Submit schedule form
-    const submitBtn = popupPage.locator('button', { hasText: 'Add schedule' });
+    const submitBtn = popupPage.locator('button', { hasText: 'Add Schedule' });
     await submitBtn.click();
 
     // 4. Verify schedule appears in the list

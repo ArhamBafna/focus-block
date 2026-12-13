@@ -37,22 +37,169 @@ const warningBannerStyle: React.CSSProperties = {
 export function ModeDescription({ mode }: { mode: "blocklist" | "lockdown" | null }) {
   return (
     <p
+      id="mode-description"
       style={{
-        fontSize: "14px",
+        fontSize: "13px",
         color: "var(--color-neutral-500)",
         margin: "16px 0 0",
         width: "100%",
         maxWidth: "320px",
         lineHeight: 1.45,
-        minHeight: "41px",
+        minHeight: "38px",
       }}
     >
       {mode === "blocklist"
-        ? "block sites in blocked list for a set time"
+        ? "Block sites in your Blocklist for a set time."
         : mode === "lockdown"
-          ? "block all sites except those in allow list for a set time"
-          : "hover over button for details"}
+          ? "Block all sites except those in your Allowlist for a set time."
+          : "Focus blocks your Blocklist. Lockdown allows only your Allowlist."}
     </p>
+  );
+}
+
+export function IdleStartControls({
+  durationInput,
+  onDurationChange,
+  actionError,
+  isSubmitting,
+  activeModeHint,
+  onModeHintChange,
+  onStartSession,
+}: {
+  durationInput: string;
+  onDurationChange: (value: string) => void;
+  actionError: string | null;
+  isSubmitting: boolean;
+  activeModeHint: "blocklist" | "lockdown" | null;
+  onModeHintChange: (mode: "blocklist" | "lockdown" | null) => void;
+  onStartSession: (mode: "blocklist" | "lockdown") => void;
+}) {
+  return (
+    <>
+      <div style={{ fontSize: "14px", color: "var(--color-neutral-500)", margin: "0 0 16px", maxWidth: "300px" }}>
+        Start a focus session to block distracting sites.
+      </div>
+
+      {/* Inline duration picker (aligned with desktop 1-step start flow) */}
+      <label
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "8px",
+          fontSize: "13px",
+          color: "var(--color-neutral-500)",
+          marginBottom: actionError ? "10px" : "18px",
+        }}
+      >
+        Duration
+        <input
+          type="text"
+          inputMode="numeric"
+          value={durationInput}
+          onChange={(event) => onDurationChange(event.target.value)}
+          aria-label="Session duration in minutes"
+          style={{
+            width: "64px",
+            padding: "8px 12px",
+            fontSize: "14px",
+            fontFamily: "var(--font-sans)",
+            border: actionError ? "1.5px solid var(--color-error-border)" : "1.5px solid var(--color-lumen-dark)",
+            borderRadius: "var(--radius-control)",
+            background: "var(--color-surface)",
+            color: "var(--color-vast)",
+            transition: "border-color 0.15s",
+            textAlign: "center",
+          }}
+        />
+        minutes
+      </label>
+
+      {actionError && (
+        <div role="alert" style={{ marginBottom: "14px", fontSize: "12px", color: "var(--color-error-text)" }}>
+          {actionError}
+        </div>
+      )}
+
+      <div style={{ display: "flex", gap: "12px", justifyContent: "center" }}>
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={isSubmitting}
+          aria-describedby="mode-description"
+          onClick={() => onStartSession("blocklist")}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "8px",
+            padding: "13px 24px",
+            fontSize: "15px",
+            fontWeight: 700,
+            fontFamily: "var(--font-sans)",
+            background: "var(--color-fathom)",
+            color: "var(--color-lumen)",
+            border: "none",
+            borderRadius: "var(--radius-pill)",
+            opacity: isSubmitting ? 0.5 : 1,
+            cursor: isSubmitting ? "not-allowed" : "pointer",
+            boxShadow: "0 4px 20px rgba(3,79,70,0.3)",
+          }}
+          onMouseEnter={(event) => {
+            if (!isSubmitting) {
+              event.currentTarget.style.opacity = "0.9";
+            }
+            onModeHintChange("blocklist");
+          }}
+          onMouseLeave={(event) => {
+            event.currentTarget.style.opacity = isSubmitting ? "0.5" : "1";
+            onModeHintChange(null);
+          }}
+          onFocus={() => onModeHintChange("blocklist")}
+          onBlur={() => onModeHintChange(null)}
+        >
+          <Play weight="bold" size={17} />
+          Focus
+        </button>
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={isSubmitting}
+          aria-describedby="mode-description"
+          onClick={() => onStartSession("lockdown")}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "8px",
+            padding: "13px 24px",
+            fontSize: "15px",
+            fontWeight: 700,
+            fontFamily: "var(--font-sans)",
+            background: "var(--color-pulse)",
+            color: "var(--color-lumen)",
+            border: "none",
+            borderRadius: "var(--radius-pill)",
+            opacity: isSubmitting ? 0.5 : 1,
+            cursor: isSubmitting ? "not-allowed" : "pointer",
+            boxShadow: "0 4px 20px rgba(127, 28, 52, 0.3)",
+          }}
+          onMouseEnter={(event) => {
+            if (!isSubmitting) {
+              event.currentTarget.style.opacity = "0.9";
+            }
+            onModeHintChange("lockdown");
+          }}
+          onMouseLeave={(event) => {
+            event.currentTarget.style.opacity = isSubmitting ? "0.5" : "1";
+            onModeHintChange(null);
+          }}
+          onFocus={() => onModeHintChange("lockdown")}
+          onBlur={() => onModeHintChange(null)}
+        >
+          <ShieldCheck weight="bold" size={17} />
+          Lockdown
+        </button>
+      </div>
+      <ModeDescription mode={activeModeHint} />
+    </>
   );
 }
 
@@ -70,9 +217,8 @@ export default function Home() {
   const [phase, setPhase] = useState<HomePhase>("loading");
   const [degraded, setDegraded] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [sessionInputMode, setSessionInputMode] = useState<"blocklist" | "lockdown" | null>(null);
-  const [minutesStr, setMinutesStr] = useState("25");
-  const [hoveredSessionMode, setHoveredSessionMode] = useState<"blocklist" | "lockdown" | null>(null);
+  const [durationInput, setDurationInput] = useState("25");
+  const [activeModeHint, setActiveModeHint] = useState<"blocklist" | "lockdown" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const { inFlight: isSubmitting, run: runSingleFlight } = useSingleFlight();
   // Display-only clock: re-renders the countdown locally without sending any
@@ -129,9 +275,8 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const startConfiguredSession = async () => {
-    if (!sessionInputMode) return;
-    const minutes = Number.parseInt(minutesStr, 10);
+  const handleStartSession = async (mode: "blocklist" | "lockdown") => {
+    const minutes = Number.parseInt(durationInput, 10);
     if (!Number.isFinite(minutes) || minutes <= 0) {
       setActionError("Enter a valid number of minutes.");
       return;
@@ -140,8 +285,7 @@ export default function Home() {
     await runSingleFlight(async () => {
       setActionError(null);
       try {
-        await ipc.startSession(sessionInputMode, minutes);
-        setSessionInputMode(null);
+        await ipc.startSession(mode, minutes);
         await fetchStatus();
       } catch (error) {
         setActionError(error instanceof Error ? error.message : String(error));
@@ -347,15 +491,9 @@ export default function Home() {
             "Focus Mode Active"
           )
         ) : (
-          "ready to focus?"
+          "Ready to Focus?"
         )}
       </h1>
-
-      {actionError && !active && (
-        <div role="alert" style={{ marginBottom: "8px", fontSize: "12px", color: "var(--color-error-text)" }}>
-          {actionError}
-        </div>
-      )}
 
       {active ? (
         <>
@@ -445,167 +583,21 @@ export default function Home() {
             </button>
           )}
         </>
-      ) : sessionInputMode ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: "12px", alignItems: "center" }}>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-              background: "var(--color-surface)",
-              padding: "4px 12px",
-              borderRadius: "var(--radius-pill)",
-              border: "1px solid var(--color-neutral-200)",
-            }}
-          >
-            <input
-              type="number"
-              aria-label="Session duration in minutes"
-              value={minutesStr}
-              onChange={(event) => { setMinutesStr(event.target.value); setActionError(null); }}
-              style={{
-                width: "50px",
-                border: "none",
-                background: "transparent",
-                fontSize: "16px",
-                fontWeight: 600,
-                color: "var(--color-vast)",
-                textAlign: "center",
-                fontFamily: "var(--font-sans)",
-              }}
-              autoFocus
-            />
-            <span style={{ fontSize: "14px", color: "var(--color-vast)", fontWeight: 600 }}>minutes</span>
-          </div>
-
-          {actionError && (
-            <div role="alert" style={{ fontSize: "12px", color: "var(--color-error-text)" }}>
-              {actionError}
-            </div>
-          )}
-
-          <div style={{ display: "flex", gap: "8px" }}>
-            <button
-              type="button"
-              disabled={isSubmitting}
-              onClick={() => { setSessionInputMode(null); setActionError(null); }}
-              style={{
-                padding: "10px 20px",
-                fontSize: "14px",
-                fontWeight: 600,
-                fontFamily: "var(--font-sans)",
-                background: "transparent",
-                color: "var(--color-neutral-500)",
-                border: "none",
-                borderRadius: "var(--radius-pill)",
-                opacity: isSubmitting ? 0.5 : 1,
-                cursor: isSubmitting ? "not-allowed" : "pointer",
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="btn-primary"
-              disabled={isSubmitting}
-              onClick={startConfiguredSession}
-              style={{
-                padding: "10px 24px",
-                fontSize: "14px",
-                fontWeight: 600,
-                fontFamily: "var(--font-sans)",
-                background: sessionInputMode === "lockdown" ? "var(--color-pulse)" : "var(--color-fathom)",
-                color: "var(--color-lumen)",
-                border: "none",
-                borderRadius: "var(--radius-pill)",
-                opacity: isSubmitting ? 0.5 : 1,
-                cursor: isSubmitting ? "not-allowed" : "pointer",
-                boxShadow:
-                  sessionInputMode === "lockdown"
-                    ? "0 4px 12px rgba(127, 28, 52, 0.25)"
-                    : "0 4px 12px rgba(3,79,70,0.25)",
-              }}
-            >
-              Start
-            </button>
-          </div>
-        </div>
       ) : (
-        <>
-          <div style={{ display: "flex", gap: "12px", justifyContent: "center" }}>
-            <button
-              type="button"
-              className="btn-primary"
-              disabled={isSubmitting}
-              onClick={() => setSessionInputMode("blocklist")}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "8px",
-                padding: "13px 24px",
-                fontSize: "15px",
-                fontWeight: 700,
-                fontFamily: "var(--font-sans)",
-                background: "var(--color-fathom)",
-                color: "var(--color-lumen)",
-                border: "none",
-                borderRadius: "var(--radius-pill)",
-                opacity: isSubmitting ? 0.5 : 1,
-                cursor: isSubmitting ? "not-allowed" : "pointer",
-                boxShadow: "0 4px 20px rgba(3,79,70,0.3)",
-              }}
-              onMouseEnter={(event) => {
-                if (!isSubmitting) {
-                  event.currentTarget.style.opacity = "0.9";
-                }
-                setHoveredSessionMode("blocklist");
-              }}
-              onMouseLeave={(event) => {
-                event.currentTarget.style.opacity = isSubmitting ? "0.5" : "1";
-                setHoveredSessionMode(null);
-              }}
-            >
-              <Play weight="bold" size={17} />
-              focus
-            </button>
-            <button
-              type="button"
-              className="btn-primary"
-              disabled={isSubmitting}
-              onClick={() => setSessionInputMode("lockdown")}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "8px",
-                padding: "13px 24px",
-                fontSize: "15px",
-                fontWeight: 700,
-                fontFamily: "var(--font-sans)",
-                background: "var(--color-pulse)",
-                color: "var(--color-lumen)",
-                border: "none",
-                borderRadius: "var(--radius-pill)",
-                opacity: isSubmitting ? 0.5 : 1,
-                cursor: isSubmitting ? "not-allowed" : "pointer",
-                boxShadow: "0 4px 20px rgba(127, 28, 52, 0.3)",
-              }}
-              onMouseEnter={(event) => {
-                if (!isSubmitting) {
-                  event.currentTarget.style.opacity = "0.9";
-                }
-                setHoveredSessionMode("lockdown");
-              }}
-              onMouseLeave={(event) => {
-                event.currentTarget.style.opacity = isSubmitting ? "0.5" : "1";
-                setHoveredSessionMode(null);
-              }}
-            >
-              <ShieldCheck weight="bold" size={17} />
-              lockdown
-            </button>
-          </div>
-          <ModeDescription mode={hoveredSessionMode} />
-        </>
+        <IdleStartControls
+          durationInput={durationInput}
+          onDurationChange={(value) => {
+            setDurationInput(value);
+            setActionError(null);
+          }}
+          actionError={actionError}
+          isSubmitting={isSubmitting}
+          activeModeHint={activeModeHint}
+          onModeHintChange={setActiveModeHint}
+          onStartSession={(mode) => {
+            void handleStartSession(mode);
+          }}
+        />
       )}
     </div>
   );
