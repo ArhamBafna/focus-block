@@ -40,14 +40,30 @@ New-Item -ItemType Directory -Force -Path $manifestDirectory | Out-Null
 # The machine-wide folder holds the history database the SYSTEM service writes.
 # Without an explicit ACL it inherits the drive's defaults, so any local account
 # can write the native-messaging manifest (FB-SEC-003) and read the focus history
-# (FB-SEC-034). Replace inheritance so only SYSTEM and Administrators can write,
-# and grant ordinary accounts read on the two files Chrome and the desktop app
-# actually need: the manifest, and the release extension-id file. Files created
-# later, including data.db, inherit nothing from Users.
+# (FB-SEC-034). Grant SYSTEM and Administrators before stripping inheritance so
+# a running service is never locked out mid-upgrade, and use well-known SIDs so
+# the grants work on non-English Windows. Users gets folder-only read/execute;
+# files created later, including data.db, inherit nothing from Users.
+& icacls.exe $manifestDirectory /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' | Out-Null
+$grantExit = $LASTEXITCODE
+& icacls.exe $manifestDirectory /remove:g '*S-1-5-32-545' | Out-Null
 & icacls.exe $manifestDirectory /inheritance:r | Out-Null
-& icacls.exe $manifestDirectory /grant:r 'NT AUTHORITY\SYSTEM:(OI)(CI)(F)' 'BUILTIN\Administrators:(OI)(CI)(F)' 'BUILTIN\Users:(RX)' | Out-Null
-if ($LASTEXITCODE -ne 0) {
-    throw "Failed to restrict permissions on $manifestDirectory."
+$inheritExit = $LASTEXITCODE
+& icacls.exe $manifestDirectory /grant:r '*S-1-5-32-545:(RX)' | Out-Null
+$usersExit = $LASTEXITCODE
+if ($grantExit -ne 0 -or $inheritExit -ne 0 -or $usersExit -ne 0) {
+    throw "Failed to restrict permissions on $manifestDirectory (icacls exits: grant=$grantExit, inheritance=$inheritExit, users=$usersExit)."
+}
+
+$existingChildren = @(Get-ChildItem -Force -LiteralPath $manifestDirectory -ErrorAction SilentlyContinue)
+if ($existingChildren.Count -gt 0) {
+    & icacls.exe "$manifestDirectory\*" /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' /T /C | Out-Null
+    $childGrantExit = $LASTEXITCODE
+    & icacls.exe "$manifestDirectory\*" /inheritance:r /T /C | Out-Null
+    $childInheritExit = $LASTEXITCODE
+    if ($childGrantExit -ne 0 -or $childInheritExit -ne 0) {
+        throw "Failed to restrict permissions on existing files in $manifestDirectory (icacls exits: grant=$childGrantExit, inheritance=$childInheritExit)."
+    }
 }
 
 $manifest = Get-Content -LiteralPath $templatePath -Raw
@@ -58,12 +74,15 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 # Chrome reads the manifest as the signed-in user, so read access is granted on
 # this file rather than inherited from the folder.
-& icacls.exe $manifestPath /grant 'BUILTIN\Users:(R)' | Out-Null
+& icacls.exe $manifestPath /grant '*S-1-5-32-545:(R)' | Out-Null
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to grant read access to $manifestPath."
 }
 if (Test-Path -LiteralPath $releaseExtensionIdPath) {
-    & icacls.exe $releaseExtensionIdPath /grant 'BUILTIN\Users:(R)' | Out-Null
+    & icacls.exe $releaseExtensionIdPath /grant '*S-1-5-32-545:(R)' | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to grant read access to $releaseExtensionIdPath."
+    }
 }
 
 if (-not (Get-Service -Name $serviceName -ErrorAction SilentlyContinue)) {
