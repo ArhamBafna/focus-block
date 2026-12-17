@@ -1,6 +1,6 @@
 # FocusBlock Privacy Policy
 
-_Last updated: 29 November 2026_
+_Last updated: 16 December 2026_
 
 FocusBlock is a distraction blocker. This policy covers all of it: the Chrome
 extension, the Windows desktop app, the background service that runs while
@@ -27,8 +27,10 @@ is no company server to send it to.
 - **Blocked apps:** the applications you asked a session to close, stored as the
   file's path and an identity fingerprint of that file.
 - **Installed applications:** the desktop app lists the applications on your
-  computer, and reads their icon images, so you can pick one to block. This list
-  is read when the picker opens; it is not stored and not sent anywhere.
+  computer, and reads their icon images, so you can pick one to block. To keep
+  the picker fast, those extracted icon images (or a marker when an app has no
+  icon) are cached locally in `%LOCALAPPDATA%\FocusBlock\IconCache` as `.b64` /
+  `.b64.miss` files. Nothing is sent anywhere.
 
 What is not recorded: page contents, the addresses of pages you visit, search
 terms, keystrokes, screenshots, or activity on any site you did not block. The
@@ -39,15 +41,26 @@ extension has no permission to read the pages you visit and no code that would.
 **When FocusBlock runs in Chrome only**, everything above stays in the browser's
 own storage, inside your Chrome profile.
 
-**When the desktop app is installed**, the extension hands your block and allow
-lists, and the settings of a session the desktop started, to the desktop program
-on the same computer. That is what makes a blocked site stay blocked whichever
-part of FocusBlock you started the session from. Those lists, the blocked apps
-and the session records are kept in one database on the machine:
+**When the desktop app is installed**, the extension and the desktop program
+sync your blocklist and allowlist on the same computer. For active sessions, the
+desktop background service pushes snapshots of desktop-started sessions (mode,
+remaining time, and lists) to the extension so blocked sites stay blocked in
+Chrome too; sessions started in the extension stay in the extension's background
+worker. Schedules are per-surface and do not sync between the extension and
+desktop app. Lists, presets, blocked apps, schedules, settings, and desktop
+session records are kept in one SQLite database on the machine:
 
 ```
 %ProgramData%\FocusBlock\data.db
 ```
+
+That database stores tables for `blocklist_domains`, `whitelist_domains`,
+`domain_tombstones`, `presets`, `sessions`, `app_block_targets`, `settings`, and
+`schedules`. In Chrome, `chrome.storage.local` stores `blocklist`, `whitelist`,
+`temporary_allowlist`, `schedules`, `active_session`, `history`,
+`schedule_suppressed_until`, `active_challenge`, `stop_pass`,
+`pending_temp_allow`, `mirror_unverified_since`, `pending_sync_actions`,
+`sync_error`, and `settings`.
 
 That file is machine-wide rather than per-user, because the background service
 runs as the Windows system account and has to read it while nobody is signed in
@@ -92,12 +105,17 @@ Everything is kept until you delete it. There is no expiry you cannot see.
 - **Session history, either surface:** the History screen clears it. The desktop
   app's History screen clears the machine-wide database; the extension's History
   screen clears the browser copy.
-- **Lists and schedules:** remove an entry and it is gone from both surfaces the
-  next time they sync.
+- **Lists:** remove a blocklist or allowlist entry and it is removed from both
+  surfaces the next time they sync.
+- **Schedules:** schedules are per-surface and do not sync; deleting a schedule
+  removes it only on the surface where you deleted it.
 - **Uninstalling the desktop app** stops and removes the background service,
-  deletes `data.db`, and removes the machine-wide folder and the Chrome bridge
-  registration. It needs administrator rights, which the installer already asks
-  for.
+  deletes `data.db`, and removes the machine-wide `%ProgramData%\FocusBlock`
+  folder and the Chrome bridge registration on a true uninstall (upgrades
+  preserve `data.db`). It needs administrator rights, which the installer
+  already asks for. The per-user icon cache at
+  `%LOCALAPPDATA%\FocusBlock\IconCache` is not removed by the machine-wide
+  uninstaller and can be deleted manually.
 - **Uninstalling the extension** removes everything in the browser. It does not
   touch the machine-wide database, because that belongs to the desktop app.
 - **Deleting it by hand:** remove `%ProgramData%\FocusBlock\data.db` after

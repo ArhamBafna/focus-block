@@ -10,7 +10,8 @@ This repo has one context. Domain language and decisions live at the root:
 /
 ├── GLOSSARY.md              ← the project's vocabulary
 ├── docs/adr/                ← decisions, numbered 0001, 0002, …
-│   └── 0001-two-way-blocklist-sync.md
+│   ├── 0001-two-way-blocklist-sync.md
+│   └── 0002-session-authority.md
 ├── apps/                    ← desktop app + Chrome extension
 └── crates/                  ← Rust core, store, service
 ```
@@ -20,7 +21,7 @@ A `GLOSSARY-MAP.md` at the root would mean multiple contexts (one `GLOSSARY.md` 
 ## Before exploring, read these
 
 - **`GLOSSARY.md`** at the repo root: the canonical terms for this project.
-- **`docs/adr/`**: ADRs touching the area you're about to work in. List the filenames and read the relevant ones (there is one today).
+- **`docs/adr/`**: ADRs touching the area you're about to work in. List the filenames and read the relevant ones.
 
 If a file doesn't exist, **proceed silently**. Don't flag its absence and don't suggest creating it upfront.
 

@@ -51,6 +51,8 @@ mod windows {
     };
 
     const FALLBACK_POLL_INTERVAL: Duration = Duration::from_millis(2500);
+    const WATCHER_INIT_TIMEOUT: Duration = Duration::from_millis(2000);
+    const RESUBSCRIBE_REFUND_UPTIME: Duration = FALLBACK_POLL_INTERVAL.saturating_mul(2);
 
     /// How many times a lost kernel subscription is re-established before the
     /// enforcer stops trying and reports the degraded polling mode for the rest of
@@ -520,15 +522,30 @@ mod windows {
         }
     }
 
+    type WatcherSpawner = fn(
+        Arc<RwLock<ProcessMatchers>>,
+        Arc<AtomicBool>,
+        Arc<Mutex<Option<BlockedAppEvent>>>,
+        std::sync::mpsc::Sender<Result<(), String>>,
+    ) -> Result<(), String>;
+
+    struct PendingWatcherInit {
+        rx: std::sync::mpsc::Receiver<Result<(), String>>,
+        started_at: Instant,
+    }
+
     pub struct AppEnforcer {
         targets: Vec<AppBlockTarget>,
         matchers: Arc<RwLock<ProcessMatchers>>,
         watcher_stop: Option<Arc<AtomicBool>>,
         watcher_handle: Option<JoinHandle<()>>,
+        pending_init: Option<PendingWatcherInit>,
+        subscription_started_at: Option<Instant>,
         last_blocked: Arc<Mutex<Option<BlockedAppEvent>>>,
         is_using_fallback: bool,
         last_fallback_poll: Option<Instant>,
         resubscribe_attempts: u32,
+        watcher_spawner: WatcherSpawner,
     }
 
     impl Default for AppEnforcer {
@@ -538,10 +555,13 @@ mod windows {
                 matchers: Arc::new(RwLock::new(ProcessMatchers::default())),
                 watcher_stop: None,
                 watcher_handle: None,
+                pending_init: None,
+                subscription_started_at: None,
                 last_blocked: Arc::new(Mutex::new(None)),
                 is_using_fallback: false,
                 last_fallback_poll: None,
                 resubscribe_attempts: 0,
+                watcher_spawner: run_process_watcher,
             }
         }
     }
@@ -583,6 +603,8 @@ mod windows {
             // be stopped, refuse: two live subscriptions would double-kill or drop
             // events, and the old targets are still enforced until this succeeds.
             self.stop_watcher()?;
+            self.pending_init = None;
+            self.subscription_started_at = None;
 
             let candidate_targets: Vec<AppBlockTarget> = targets
                 .iter()
@@ -601,18 +623,50 @@ mod windows {
                 return Ok(());
             }
 
-            // 1. Start kernel event watcher thread with its own dedicated stop flag
+            let init_rx = self.spawn_watcher();
+
+            match init_rx.recv_timeout(WATCHER_INIT_TIMEOUT) {
+                Ok(Ok(())) => {
+                    info!("Process event watcher started and active at 0% idle CPU");
+                    self.is_using_fallback = false;
+                    self.subscription_started_at = Some(Instant::now());
+                }
+                Ok(Err(error)) => {
+                    warn!(
+                        "Kernel event process watcher failed ({error}); enabling low-frequency polling fallback"
+                    );
+                    self.is_using_fallback = true;
+                    self.last_fallback_poll = Some(Instant::now());
+                    self.subscription_started_at = None;
+                }
+                Err(_) => {
+                    warn!("Kernel event watcher timed out waiting for readiness; enabling polling fallback while thread finishes");
+                    self.is_using_fallback = true;
+                    self.last_fallback_poll = Some(Instant::now());
+                    self.subscription_started_at = None;
+                }
+            }
+
+            // Perform process sweep AFTER watcher is registered (or fallback is chosen)
+            // so no app launched during initialization escapes detection.
+            self.record_sweep_events(&new_matchers);
+
+            Ok(())
+        }
+
+        fn spawn_watcher(&mut self) -> std::sync::mpsc::Receiver<Result<(), String>> {
             let stop_flag = Arc::new(AtomicBool::new(false));
             self.watcher_stop = Some(Arc::clone(&stop_flag));
 
             let matchers_clone = Arc::clone(&self.matchers);
             let stop_flag_clone = Arc::clone(&stop_flag);
             let last_blocked_clone = Arc::clone(&self.last_blocked);
+            let spawner = self.watcher_spawner;
 
             let (init_tx, init_rx) = std::sync::mpsc::channel();
 
             let handle = thread::spawn(move || {
-                if let Err(e) = run_process_watcher(
+                if let Err(e) = spawner(
                     matchers_clone,
                     stop_flag_clone,
                     last_blocked_clone,
@@ -624,103 +678,148 @@ mod windows {
 
             // Retain thread handle even if init times out so stop_watcher can cleanly join it later
             self.watcher_handle = Some(handle);
+            init_rx
+        }
 
-            match init_rx.recv_timeout(Duration::from_millis(2000)) {
-                Ok(Ok(())) => {
-                    info!("Process event watcher started and active at 0% idle CPU");
-                    self.is_using_fallback = false;
-                }
-                Ok(Err(error)) => {
-                    warn!(
-                        "Kernel event process watcher failed ({error}); enabling low-frequency polling fallback"
-                    );
-                    self.is_using_fallback = true;
-                    self.last_fallback_poll = Some(Instant::now());
-                }
-                Err(_) => {
-                    warn!("Kernel event watcher timed out waiting for readiness; enabling polling fallback while thread finishes");
-                    self.is_using_fallback = true;
-                    self.last_fallback_poll = Some(Instant::now());
+        fn record_sweep_events(&self, matchers: &ProcessMatchers) {
+            let events = sweep_active_processes(matchers);
+            if let Some(event) = events.into_iter().next() {
+                let mut blocked_guard = lock_mutex(&self.last_blocked);
+                if let Some(existing) = blocked_guard.as_mut() {
+                    if existing.app_name == event.app_name {
+                        existing.count += 1;
+                        existing.timestamp = event.timestamp;
+                    } else {
+                        *existing = event;
+                    }
+                } else {
+                    *blocked_guard = Some(event);
                 }
             }
-
-            // 2. Perform process sweep AFTER watcher is registered (or fallback is chosen)
-            // This ensures no window exists where an app launched during initialization escapes detection.
-            let sweep_events = sweep_active_processes(&new_matchers);
-            if let Some(first) = sweep_events.into_iter().next() {
-                let mut guard = lock_mutex(&self.last_blocked);
-                *guard = Some(first);
-            }
-
-            Ok(())
         }
 
         pub fn tick(&mut self) -> Result<(), String> {
-            // A subscription that is still alive earns back one attempt, so a single
-            // WMI restart during a long session does not exhaust the budget while a
-            // thread that dies immediately on every retry does.
-            if self.watcher_handle.as_ref().is_some_and(|handle| !handle.is_finished())
-                && self.resubscribe_attempts > 0
-            {
-                self.resubscribe_attempts -= 1;
+            self.tick_at(Instant::now())
+        }
+
+        fn tick_at(&mut self, now: Instant) -> Result<(), String> {
+            if self.targets.is_empty() {
+                return Ok(());
             }
 
-            // The kernel subscription can die underneath a running session — a WMI
-            // restart, a provider fault. Re-establish it, and only when that keeps
-            // failing stop and report the degraded polling mode. The old code left
-            // `is_using_fallback` alone, so `mode()` kept answering `kernel_events`
-            // while nothing was enforcing (FB-BY-014).
-            if self.watcher_handle.as_ref().is_some_and(|handle| handle.is_finished()) {
-                if self.resubscribe_attempts >= MAX_RESUBSCRIBE_ATTEMPTS {
-                    if !self.is_using_fallback {
-                        warn!(concat!(
-                            "Process event watcher is gone and re-subscription is exhausted; ",
-                            "enforcement is degraded to polling"
-                        ));
-                        self.is_using_fallback = true;
-                        self.last_fallback_poll = Some(Instant::now());
+            if let Some(pending) = self.pending_init.take() {
+                match pending.rx.try_recv() {
+                    Ok(Ok(())) => {
+                        info!("Process event watcher re-subscribed and active at 0% idle CPU");
+                        self.is_using_fallback = false;
+                        self.subscription_started_at = Some(now);
+                        let matchers_guard = read_lock(&self.matchers);
+                        self.record_sweep_events(&matchers_guard);
                     }
-                } else {
-                    self.resubscribe_attempts += 1;
-                    warn!("Process event watcher thread terminated unexpectedly; re-subscribing");
-                    let targets = self.targets.clone();
-                    if let Err(error) = self.apply(&targets) {
+                    Ok(Err(error)) => {
                         warn!(
-                            "Re-subscribing the kernel process watcher failed ({error}); enforcement is degraded to polling"
+                            "Re-subscribed kernel process watcher failed ({error}); staying on polling fallback"
                         );
+                        self.is_using_fallback = true;
+                        self.last_fallback_poll.get_or_insert(now);
+                        self.subscription_started_at = None;
                     }
-                }
-            }
-
-            if self.is_using_fallback {
-                let now = Instant::now();
-                if self
-                    .last_fallback_poll
-                    .is_none_or(|last| now.duration_since(last) >= FALLBACK_POLL_INTERVAL)
-                {
-                    self.last_fallback_poll = Some(now);
-                    let matchers_guard = read_lock(&self.matchers);
-                    let events = sweep_active_processes(&matchers_guard);
-                    if let Some(event) = events.into_iter().next() {
-                        let mut blocked_guard = lock_mutex(&self.last_blocked);
-                        if let Some(existing) = blocked_guard.as_mut() {
-                            if existing.app_name == event.app_name {
-                                existing.count += 1;
-                                existing.timestamp = event.timestamp;
-                            } else {
-                                *existing = event;
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        warn!(
+                            "Re-subscribed kernel process watcher exited during initialization; staying on polling fallback"
+                        );
+                        self.is_using_fallback = true;
+                        self.last_fallback_poll.get_or_insert(now);
+                        self.subscription_started_at = None;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        if now.duration_since(pending.started_at) >= WATCHER_INIT_TIMEOUT {
+                            warn!(
+                                "Kernel event watcher re-subscription timed out waiting for readiness; staying on polling fallback"
+                            );
+                            if let Some(stop) = self.watcher_stop.as_ref() {
+                                stop.store(true, Ordering::Relaxed);
                             }
+                            self.is_using_fallback = true;
+                            self.last_fallback_poll.get_or_insert(now);
+                            self.subscription_started_at = None;
                         } else {
-                            *blocked_guard = Some(event);
+                            self.pending_init = Some(pending);
                         }
                     }
                 }
+            }
+
+            if self.pending_init.is_none() {
+                if let Some(is_finished) = self.watcher_handle.as_ref().map(|h| h.is_finished()) {
+                    if !is_finished {
+                        // Refund one attempt only after continuous proven uptime
+                        // across 2 * FALLBACK_POLL_INTERVAL, not a single tick.
+                        if self.resubscribe_attempts > 0 {
+                            if let Some(started_at) = self.subscription_started_at {
+                                if now.duration_since(started_at) >= RESUBSCRIBE_REFUND_UPTIME {
+                                    self.resubscribe_attempts -= 1;
+                                    self.subscription_started_at = Some(now);
+                                }
+                            }
+                        }
+                    } else {
+                        self.subscription_started_at = None;
+                        if let Some(handle) = self.watcher_handle.take() {
+                            let _ = handle.join();
+                        }
+                        self.watcher_stop = None;
+
+                        if self.resubscribe_attempts >= MAX_RESUBSCRIBE_ATTEMPTS {
+                            if !self.is_using_fallback {
+                                warn!(concat!(
+                                    "Process event watcher is gone and re-subscription is exhausted; ",
+                                    "enforcement is degraded to polling"
+                                ));
+                                self.is_using_fallback = true;
+                                self.last_fallback_poll.get_or_insert(now);
+                            }
+                        } else {
+                            self.resubscribe_attempts += 1;
+                            warn!(
+                                "Process event watcher thread terminated unexpectedly; re-subscribing asynchronously"
+                            );
+                            self.is_using_fallback = true;
+                            self.last_fallback_poll.get_or_insert(now);
+                            let rx = self.spawn_watcher();
+                            self.pending_init = Some(PendingWatcherInit {
+                                rx,
+                                started_at: now,
+                            });
+                        }
+                    }
+                }
+            }
+
+            if self.is_using_fallback
+                && self
+                    .last_fallback_poll
+                    .is_none_or(|last| now.duration_since(last) >= FALLBACK_POLL_INTERVAL)
+            {
+                self.last_fallback_poll = Some(now);
+                let matchers_guard = read_lock(&self.matchers);
+                self.record_sweep_events(&matchers_guard);
             }
             Ok(())
         }
 
         pub fn clear(&mut self) -> Result<(), String> {
-            self.stop_watcher()?;
+            if let Some(stop) = self.watcher_stop.as_ref() {
+                stop.store(true, Ordering::Relaxed);
+            }
+            if self.watcher_handle.as_ref().is_some_and(|h| h.is_finished()) {
+                if let Some(handle) = self.watcher_handle.take() {
+                    let _ = handle.join();
+                }
+                self.watcher_stop = None;
+            }
+            self.pending_init = None;
+            self.subscription_started_at = None;
             self.targets.clear();
             {
                 let mut matchers_guard = write_lock(&self.matchers);
@@ -1081,6 +1180,196 @@ mod windows {
             })
             .join()
             .expect("COM apartment pairing test thread panicked");
+        }
+
+        fn dummy_target() -> AppBlockTarget {
+            AppBlockTarget::Package {
+                package_family_name: "test_family_8wekyb3d8bbwe".into(),
+            }
+        }
+
+        fn stalling_watcher(
+            _matchers: Arc<RwLock<ProcessMatchers>>,
+            stop_flag: Arc<AtomicBool>,
+            _last_blocked: Arc<Mutex<Option<BlockedAppEvent>>>,
+            _init_tx: std::sync::mpsc::Sender<Result<(), String>>,
+        ) -> Result<(), String> {
+            // Never sends on init_tx; simulates a hung WMI initialization until stop_flag is set.
+            while !stop_flag.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Ok(())
+        }
+
+        fn immediate_exit_watcher(
+            _matchers: Arc<RwLock<ProcessMatchers>>,
+            _stop_flag: Arc<AtomicBool>,
+            _last_blocked: Arc<Mutex<Option<BlockedAppEvent>>>,
+            init_tx: std::sync::mpsc::Sender<Result<(), String>>,
+        ) -> Result<(), String> {
+            let _ = init_tx.send(Ok(()));
+            Ok(())
+        }
+
+        fn steady_watcher(
+            _matchers: Arc<RwLock<ProcessMatchers>>,
+            stop_flag: Arc<AtomicBool>,
+            _last_blocked: Arc<Mutex<Option<BlockedAppEvent>>>,
+            init_tx: std::sync::mpsc::Sender<Result<(), String>>,
+        ) -> Result<(), String> {
+            let _ = init_tx.send(Ok(()));
+            while !stop_flag.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn test_tick_resubscribe_is_non_blocking_when_wmi_stalls() {
+            let mut enforcer = AppEnforcer {
+                targets: vec![dummy_target()],
+                watcher_spawner: stalling_watcher,
+                // Simulate a previously started watcher that already exited.
+                watcher_handle: Some(thread::spawn(|| {})),
+                ..Default::default()
+            };
+            // Ensure the dummy finished handle is actually finished before ticking.
+            while !enforcer.watcher_handle.as_ref().unwrap().is_finished() {
+                thread::sleep(Duration::from_millis(1));
+            }
+
+            let t0 = Instant::now();
+            let call_started = Instant::now();
+            assert_eq!(enforcer.tick_at(t0), Ok(()));
+            let elapsed = call_started.elapsed();
+
+            assert!(
+                elapsed < Duration::from_millis(250),
+                "tick() must not block waiting on WMI initialization (took {elapsed:?})"
+            );
+            assert!(enforcer.pending_init.is_some());
+            assert_eq!(enforcer.mode(), EnforcementMode::PollingFallback);
+            assert_eq!(enforcer.resubscribe_attempts, 1);
+
+            // Before WATCHER_INIT_TIMEOUT, tick remains non-blocking and keeps waiting.
+            assert_eq!(
+                enforcer.tick_at(t0 + Duration::from_millis(500)),
+                Ok(())
+            );
+            assert!(enforcer.pending_init.is_some());
+
+            // At WATCHER_INIT_TIMEOUT, pending init times out, signals stop, and stays in fallback.
+            assert_eq!(enforcer.tick_at(t0 + WATCHER_INIT_TIMEOUT), Ok(()));
+            assert!(enforcer.pending_init.is_none());
+            assert_eq!(enforcer.mode(), EnforcementMode::PollingFallback);
+
+            // Clearing while a watcher was stalled must not block or fail.
+            let clear_started = Instant::now();
+            assert_eq!(enforcer.clear(), Ok(()));
+            assert!(clear_started.elapsed() < Duration::from_millis(250));
+            assert_eq!(enforcer.mode(), EnforcementMode::Inactive);
+        }
+
+        #[test]
+        fn test_tick_resubscribe_transitions_to_kernel_events_on_async_ready() {
+            let mut enforcer = AppEnforcer {
+                targets: vec![dummy_target()],
+                watcher_spawner: steady_watcher,
+                watcher_handle: Some(thread::spawn(|| {})),
+                ..Default::default()
+            };
+            while !enforcer.watcher_handle.as_ref().unwrap().is_finished() {
+                thread::sleep(Duration::from_millis(1));
+            }
+
+            let t0 = Instant::now();
+            assert_eq!(enforcer.tick_at(t0), Ok(()));
+            assert_eq!(enforcer.resubscribe_attempts, 1);
+
+            // Wait briefly for the spawned steady_watcher thread to send Ok(()) on init_tx.
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while enforcer.mode() != EnforcementMode::KernelEvents && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+                assert_eq!(enforcer.tick_at(t0 + Duration::from_millis(10)), Ok(()));
+            }
+            assert_eq!(enforcer.mode(), EnforcementMode::KernelEvents);
+            assert!(enforcer.pending_init.is_none());
+            assert!(enforcer.subscription_started_at.is_some());
+
+            let _ = enforcer.clear();
+        }
+
+        #[test]
+        fn test_resubscribe_attempts_refund_only_after_continuous_uptime() {
+            // 1. A watcher that exits immediately after init must exhaust MAX_RESUBSCRIBE_ATTEMPTS
+            //    and NOT refund on a single tick sample.
+            let mut enforcer = AppEnforcer {
+                targets: vec![dummy_target()],
+                watcher_spawner: immediate_exit_watcher,
+                watcher_handle: Some(thread::spawn(|| {})),
+                ..Default::default()
+            };
+            let mut now = Instant::now();
+
+            for expected_attempt in 1..=MAX_RESUBSCRIBE_ATTEMPTS {
+                while !enforcer.watcher_handle.as_ref().unwrap().is_finished() {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                assert_eq!(enforcer.tick_at(now), Ok(()));
+                assert_eq!(enforcer.resubscribe_attempts, expected_attempt);
+                // Wait for the newly spawned immediate_exit_watcher to finish.
+                while !enforcer.watcher_handle.as_ref().unwrap().is_finished() {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                now += Duration::from_millis(50);
+            }
+
+            // Once exhausted, another tick degrades to polling without spawning more attempts.
+            assert_eq!(enforcer.tick_at(now), Ok(()));
+            assert_eq!(enforcer.resubscribe_attempts, MAX_RESUBSCRIBE_ATTEMPTS);
+            assert_eq!(enforcer.mode(), EnforcementMode::PollingFallback);
+            assert!(enforcer.watcher_handle.is_none());
+
+            // 2. A healthy watcher that stays alive refunds 1 attempt per 2 * FALLBACK_POLL_INTERVAL
+            //    of continuous liveness, never on a shorter interval.
+            let mut steady_enforcer = AppEnforcer {
+                targets: vec![dummy_target()],
+                watcher_spawner: steady_watcher,
+                resubscribe_attempts: 2,
+                ..Default::default()
+            };
+            assert_eq!(steady_enforcer.apply(&[dummy_target()]), Ok(()));
+            let t0 = steady_enforcer
+                .subscription_started_at
+                .expect("apply should record subscription_started_at");
+
+            // One tick before 2 * FALLBACK_POLL_INTERVAL must NOT refund.
+            assert_eq!(
+                steady_enforcer.tick_at(t0 + FALLBACK_POLL_INTERVAL),
+                Ok(())
+            );
+            assert_eq!(steady_enforcer.resubscribe_attempts, 2);
+
+            // At 2 * FALLBACK_POLL_INTERVAL, refund exactly 1 attempt.
+            let t1 = t0 + RESUBSCRIBE_REFUND_UPTIME;
+            assert_eq!(steady_enforcer.tick_at(t1), Ok(()));
+            assert_eq!(steady_enforcer.resubscribe_attempts, 1);
+
+            // Another single FALLBACK_POLL_INTERVAL is not enough for the second refund.
+            assert_eq!(
+                steady_enforcer.tick_at(t1 + FALLBACK_POLL_INTERVAL),
+                Ok(())
+            );
+            assert_eq!(steady_enforcer.resubscribe_attempts, 1);
+
+            // After a second full 2 * FALLBACK_POLL_INTERVAL, refund to 0.
+            assert_eq!(
+                steady_enforcer.tick_at(t1 + RESUBSCRIBE_REFUND_UPTIME),
+                Ok(())
+            );
+            assert_eq!(steady_enforcer.resubscribe_attempts, 0);
+
+            let _ = steady_enforcer.clear();
         }
     }
 }

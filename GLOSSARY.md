@@ -23,7 +23,7 @@ A persistent FIFO list in the Chrome extension holding site additions and remova
 The component that owns a running focus session and enforces its lock: the desktop background service for a session started in the desktop app, the extension's background worker for a session started in the popup. Neither can end a session the other owns.
 
 **Session Lock**:
-The rule that, while a focus session runs, nothing that would loosen it can change: no blocked site removed, no allowed site added or removed, no app-block target removed, no temporary allow created, and no edit or deletion of the schedule driving the session. The refusal names the action and tells the user to stop the session first. The session authority enforces the lock; screens only present it.
+The rule that, while a focus session runs, nothing that would loosen it can change: no blocked site removed, no allowed site added or removed, no app-block target removed, and no edit or deletion of the schedule driving the session. The only exception is a frictioned **Temporary Allow** (capped at five per session). The refusal names the action and tells the user to stop the session first. The session authority enforces the lock; screens only present it.
 
 **Clock Extension**:
 Time added to a session when the system clock moved while the machine was off, equal to the distance it moved, so a clock change can never shorten a session. While the session runs it shows as a quiet marker on the session card, `Clock moved while this computer was off · +47 min`, and it is recorded on that session's history row. An extension under one minute is recorded but not shown.

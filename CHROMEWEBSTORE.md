@@ -69,9 +69,9 @@ Upload exactly this artifact.
 > PRIVATE BY DESIGN
 > No account, no servers, and no analytics. Your lists, schedules, and history stay
 > on your computer. With the desktop app installed, the extension shares your
-> lists with it so blocking works in both places over a channel local to your
-> machine. Nothing is sent off your computer, and uninstalling removes what was
-> stored.
+> lists with it so desktop-started blocking works in both places over a channel
+> local to your machine. Nothing is sent off your computer, and uninstalling
+> the extension removes everything stored in Chrome.
 >
 > Focus Blocker is free and open source.
 
@@ -110,8 +110,8 @@ Upload exactly this artifact.
 
 **`nativeMessaging`**:
 > The extension is one half of a two-part product. When the FocusBlock desktop
-> app is installed on the same machine, the two share the user's own block and
-> allow lists so that a session started in one surface applies in both: the
+> app is installed on the same machine, the two sync the user's own block and
+> allow lists, and a session started in the desktop app applies in both: the
 > extension asks the local program for the current policy and reports list edits
 > back to it. The channel is Chrome's native-messaging connection to a program
 > installed on this computer. It is not a network connection, it sends no data
@@ -128,7 +128,7 @@ Upload exactly this artifact.
 |-------|-------|
 | Privacy policy URL | `https://<domain>/privacy`. Fill in once the page resolves; see section 0 |
 | Does the item handle personal/sensitive user data? | **Yes** |
-| Data usage disclosures | **User activity** (session start and end times, and how each session ended), and **user-provided lists** (the sites and apps the user chose to block or allow). The extension does not collect personally identifiable information, health, financial, authentication, personal communications, location, web history, or website content, because it does not observe the pages the user visits. |
+| Data usage disclosures | **User activity** (session start and end times, how each session ended, and the site blocklist, allowlist, schedule, and temporary-allow entries the user configures in the extension). The extension does not collect personally identifiable information, health, financial, authentication, personal communications, location, web history, or website content, because it does not observe the pages the user visits. (Desktop app-block targets are handled only by the standalone Windows desktop app, not by the extension.) |
 | Sold to third parties? | **No** |
 | Used or transferred for purposes unrelated to the single purpose? | **No** |
 | Used to determine creditworthiness or for lending? | **No** |
@@ -162,7 +162,7 @@ Upload exactly this artifact.
 - [ ] Store icons: 128×128 uploaded (from `apps/extension/icons/icon128.png`)
 - [ ] Screenshots: 1280×800 PNGs uploaded (see `apps/extension/store-assets/`)
 - [ ] Listing copy pasted, category Productivity
-- [ ] Privacy tab: "Yes" to personal data handling, User activity disclosed, all four limited-use answers set, justifications pasted
+- [ ] Privacy tab: "Yes" to personal data handling, User activity disclosed, all three limited-use answers set, justifications pasted
 - [ ] Submit for review; first review typically takes 1 to 3 business days
 
 ## 9. After submission

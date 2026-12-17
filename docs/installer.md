@@ -44,7 +44,7 @@ On installation:
 On uninstallation:
 1. Stops and deletes `FocusBlockService`.
 2. Removes the `com.focusblock.bridge` registry keys from HKLM and HKCU.
-3. Cleans up manifest files.
+3. On a true uninstall (not an upgrade/reinstall), deletes `data.db` (`data.db`, `data.db-wal`, `data.db-shm`), `com.focusblock.bridge.json`, and removes `%ProgramData%\FocusBlock`. During upgrades/reinstalls, `data.db` and `%ProgramData%\FocusBlock` are preserved. Per-user `%LOCALAPPDATA%\FocusBlock\IconCache` is not removed by the machine-wide uninstaller.
 
 ## In-App Self-Repair
 

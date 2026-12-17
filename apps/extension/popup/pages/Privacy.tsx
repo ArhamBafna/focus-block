@@ -86,11 +86,11 @@ export default function Privacy() {
         <h2 style={headingStyle}>Where It Lives</h2>
         <p style={bodyStyle}>
           On its own, everything stays in Chrome's storage inside your profile.
-          With the desktop app installed, the extension gives your Blocklist and
-          Allowlist to the desktop program on this same computer, so a session
-          started in either place applies in both. That copy lives in a database
-          the background service reads, at %ProgramData%\FocusBlock. The transfer
-          is inside this computer; nothing crosses a network.
+          With the desktop app installed, the extension syncs your Blocklist and
+          Allowlist with the desktop program on this same computer, and mirrors
+          sessions started in the desktop app. That desktop copy lives in a
+          database the background service reads, at %ProgramData%\FocusBlock. The
+          transfer is inside this computer; nothing crosses a network.
         </p>
       </div>
 
