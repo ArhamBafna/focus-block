@@ -152,10 +152,6 @@ export async function requestReconcile(): Promise<void> {
 export const MAX_STORED_LIST_ENTRIES = 2000;
 
 /** Escape every regex metacharacter so a stored entry can never corrupt a regexFilter. */
-function escapeRegex(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 export function addDomainRules(
   rules: chrome.declarativeNetRequest.Rule[],
   domain: string,
@@ -175,58 +171,36 @@ export function addDomainRules(
   // written into the URL bar and kept in browser history (FB-SEC-036).
   const noticeLabel = domain.startsWith("*") ? domain.slice(1) : domain;
 
-  if (domain.startsWith("*")) {
-    const matchText = domain.slice(1);
-
-    let ruleAction = action;
-    let condition: chrome.declarativeNetRequest.RuleCondition = { urlFilter: `*${matchText}*`, resourceTypes };
-
+  const makeRuleAction = (): chrome.declarativeNetRequest.RuleAction => {
     if (action.type === chrome.declarativeNetRequest.RuleActionType.REDIRECT && action.redirect?.url) {
-      const regexStr = `^https?://.*${escapeRegex(matchText)}.*`;
-      ruleAction = {
+      return {
         type: chrome.declarativeNetRequest.RuleActionType.REDIRECT,
         redirect: {
-          regexSubstitution: `${action.redirect.url}?url=${noticeLabel}`
-        }
+          url: `${action.redirect.url}?url=${noticeLabel}`,
+        },
       };
-      condition = { regexFilter: regexStr, resourceTypes };
     }
+    return action;
+  };
 
+  if (domain.startsWith("*")) {
+    const matchText = domain.slice(1);
     rules.push({
       id: nextId++,
       priority,
-      action: ruleAction,
-      condition,
+      action: makeRuleAction(),
+      condition: { urlFilter: `*${matchText}*`, resourceTypes },
     });
     return nextId;
   }
 
   // Keep exact-domain behavior unchanged: main domain plus explicit www.
   for (const urlFilter of [`||${domain}^`, `||www.${domain}^`]) {
-    let ruleAction = action;
-    let condition: chrome.declarativeNetRequest.RuleCondition = { urlFilter, resourceTypes };
-
-    if (action.type === chrome.declarativeNetRequest.RuleActionType.REDIRECT && action.redirect?.url) {
-      // urlFilter format is ||domain^. To capture the full URL for substitution we use regexFilter.
-      // match any protocol, optional subdomains matching our urlFilter intent, the domain, and any path.
-      const isWww = urlFilter.startsWith('||www.');
-      const exactDomain = isWww ? `www.${domain}` : domain;
-      const regexStr = `^https?://([^/]*\\.)?(${escapeRegex(exactDomain)})(/.*)?$`;
-
-      ruleAction = {
-        type: chrome.declarativeNetRequest.RuleActionType.REDIRECT,
-        redirect: {
-          regexSubstitution: `${action.redirect.url}?url=${noticeLabel}`
-        }
-      };
-      condition = { regexFilter: regexStr, resourceTypes };
-    }
-
     rules.push({
       id: nextId++,
       priority,
-      action: ruleAction,
-      condition,
+      action: makeRuleAction(),
+      condition: { urlFilter, resourceTypes },
     });
   }
   return nextId;
@@ -332,6 +306,32 @@ async function updateBlockingRules(newRules: chrome.declarativeNetRequest.Rule[]
   console.log(
     `[FocusBlocker] Rules updated: removed ${existingIds.length}, added ${newRules.length}`
   );
+}
+
+/**
+ * Install rules and verify Chrome accepted the full batch.
+ * Used before committing any active_session record to storage.
+ */
+async function installAndVerifyRules(rules: chrome.declarativeNetRequest.Rule[]): Promise<void> {
+  await updateBlockingRules(rules);
+  const installed = await chrome.declarativeNetRequest.getDynamicRules();
+  if (installed.length < rules.length) {
+    throw new Error(
+      `Chrome accepted ${installed.length} of ${rules.length} blocking rules`
+    );
+  }
+}
+
+function buildRulesForSession(
+  mode: ActiveSessionRecord["mode"],
+  blocklist: string[],
+  whitelist: string[],
+  allowDomains: string[]
+): chrome.declarativeNetRequest.Rule[] {
+  const extensionId = chrome.runtime.id;
+  return mode === "lockdown"
+    ? buildLockdownRules(whitelist, allowDomains, extensionId)
+    : buildRules(blocklist, whitelist, allowDomains, extensionId);
 }
 
 /**
@@ -668,13 +668,9 @@ export async function migrateStrayActiveSession(): Promise<ActiveSessionRecord |
 async function activateScheduledSession(
   existing: ActiveSessionRecord | null,
   schedule: Schedule,
-  now: Date
+  now: Date,
+  temporaryAllows: TemporaryAllowRecord[]
 ): Promise<ActiveSessionRecord> {
-  if (existing) {
-    // Superseded by the new scheduled session.
-    await finalizeActiveSession("stopped");
-  }
-
   const blocklist = ((await storageGet("blocklist")) ?? []).map((entry) => entry.domain);
   const whitelist = ((await storageGet("whitelist")) ?? []).map((entry) => entry.domain);
   const settings = await getSettingsUnlocked();
@@ -697,6 +693,25 @@ async function activateScheduledSession(
     temporary_allows: [],
   };
 
+  const rules = buildRulesForSession(
+    session.mode,
+    blocklist,
+    whitelist,
+    temporaryAllows.map((entry) => entry.domain)
+  );
+  try {
+    await installAndVerifyRules(rules);
+  } catch (error) {
+    if (!existing) {
+      await clearAllRules().catch(() => undefined);
+    }
+    throw error;
+  }
+
+  if (existing) {
+    // Superseded by the new scheduled session.
+    await finalizeActiveSession("stopped");
+  }
   await storageSet("active_session", session);
   return session;
 }
@@ -810,7 +825,7 @@ async function applyBlockingStateUnlocked(): Promise<void> {
       session.kind !== "scheduled" ||
       session.scheduled_schedule_id !== currentSchedule.id
     ) {
-      session = await activateScheduledSession(session, currentSchedule, new Date());
+      session = await activateScheduledSession(session, currentSchedule, new Date(), temporaryAllows);
     } else {
       const end = getScheduleBoundary(currentSchedule, "end_time", new Date());
       if (end && end.getTime() <= Date.now()) {
@@ -961,20 +976,10 @@ export async function startSession(
     // swallowed by the reconcile pass, so the whole session blocked nothing while
     // the popup reported it as live (FB-SEC-011).
     const allowDomains = (await getActiveTemporaryAllows()).map((entry) => entry.domain);
-    const extensionId = chrome.runtime.id;
-    const rules =
-      mode === "lockdown"
-        ? buildLockdownRules(whitelist, allowDomains, extensionId)
-        : buildRules(blocklist, whitelist, allowDomains, extensionId);
+    const rules = buildRulesForSession(mode, blocklist, whitelist, allowDomains);
 
     try {
-      await updateBlockingRules(rules);
-      const installed = await chrome.declarativeNetRequest.getDynamicRules();
-      if (installed.length < rules.length) {
-        throw new Error(
-          `Chrome accepted ${installed.length} of ${rules.length} blocking rules`
-        );
-      }
+      await installAndVerifyRules(rules);
     } catch (error) {
       // A partial rule set must not outlive the failed start.
       await clearAllRules().catch(() => undefined);
@@ -2226,32 +2231,41 @@ export async function syncNativePolicy(policy: NativePolicy): Promise<void> {
       const desktopBlocklist = policy.blocklist;
       const desktopWhitelist = policy.whitelist;
 
-      // Convert string[] → {id, domain}[] using a stable hash-based id so the
-      // same domain always maps to the same id (avoids spurious storage churn).
-      const domainId = (domain: string): number => {
-        let h = 0x811c9dc5;
-        for (let i = 0; i < domain.length; i++) {
-          h ^= domain.charCodeAt(i);
-          h = (h * 0x01000193) >>> 0;
-        }
-        return h === 0 ? 1 : h; // 0 is falsy; avoid it
-      };
-      const toEntries = (domains: string[]) =>
-        domains.map((d) => ({ id: domainId(d), domain: d }));
-
-      // Only write if the lists actually changed to avoid spurious storage events.
-      const currentBlocklist: { id: number; domain: string }[] = (await storageGet("blocklist")) ?? [];
-      const currentWhitelist: { id: number; domain: string }[] = (await storageGet("whitelist")) ?? [];
-      const currentBDomains = currentBlocklist.map((e) => e.domain).sort();
-      const currentWDomains = currentWhitelist.map((e) => e.domain).sort();
-      const desktopBSorted = desktopBlocklist.slice().sort();
-      const desktopWSorted = desktopWhitelist.slice().sort();
       if (
-        JSON.stringify(currentBDomains) !== JSON.stringify(desktopBSorted) ||
-        JSON.stringify(currentWDomains) !== JSON.stringify(desktopWSorted)
+        desktopBlocklist.length > MAX_STORED_LIST_ENTRIES ||
+        desktopWhitelist.length > MAX_STORED_LIST_ENTRIES
       ) {
-        await storageSet("blocklist", toEntries(desktopBlocklist));
-        await storageSet("whitelist", toEntries(desktopWhitelist));
+        console.error(
+          `[FocusBlocker] Refusing oversized desktop list sync (blocklist=${desktopBlocklist.length}, whitelist=${desktopWhitelist.length}, limit=${MAX_STORED_LIST_ENTRIES})`
+        );
+      } else {
+        // Convert string[] → {id, domain}[] using a stable hash-based id so the
+        // same domain always maps to the same id (avoids spurious storage churn).
+        const domainId = (domain: string): number => {
+          let h = 0x811c9dc5;
+          for (let i = 0; i < domain.length; i++) {
+            h ^= domain.charCodeAt(i);
+            h = (h * 0x01000193) >>> 0;
+          }
+          return h === 0 ? 1 : h; // 0 is falsy; avoid it
+        };
+        const toEntries = (domains: string[]) =>
+          domains.map((d) => ({ id: domainId(d), domain: d }));
+
+        // Only write if the lists actually changed to avoid spurious storage events.
+        const currentBlocklist: { id: number; domain: string }[] = (await storageGet("blocklist")) ?? [];
+        const currentWhitelist: { id: number; domain: string }[] = (await storageGet("whitelist")) ?? [];
+        const currentBDomains = currentBlocklist.map((e) => e.domain).sort();
+        const currentWDomains = currentWhitelist.map((e) => e.domain).sort();
+        const desktopBSorted = desktopBlocklist.slice().sort();
+        const desktopWSorted = desktopWhitelist.slice().sort();
+        if (
+          JSON.stringify(currentBDomains) !== JSON.stringify(desktopBSorted) ||
+          JSON.stringify(currentWDomains) !== JSON.stringify(desktopWSorted)
+        ) {
+          await storageSet("blocklist", toEntries(desktopBlocklist));
+          await storageSet("whitelist", toEntries(desktopWhitelist));
+        }
       }
     }
 
@@ -2264,6 +2278,14 @@ export async function syncNativePolicy(policy: NativePolicy): Promise<void> {
 
     const blocklist = Array.isArray(policy.blocklist) ? policy.blocklist : [];
     const whitelist = Array.isArray(policy.whitelist) ? policy.whitelist : [];
+    if (blocklist.length > MAX_STORED_LIST_ENTRIES || whitelist.length > MAX_STORED_LIST_ENTRIES) {
+      console.error(
+        `[FocusBlocker] Refusing oversized desktop session snapshot (blocklist=${blocklist.length}, whitelist=${whitelist.length}, limit=${MAX_STORED_LIST_ENTRIES})`
+      );
+      return;
+    }
+
+    const allowDomains = (await getActiveTemporaryAllows()).map((entry) => entry.domain);
 
     if (mirror) {
       const planned = mirrorPlannedDuration(policy, Date.parse(mirror.started_at));
@@ -2294,8 +2316,27 @@ export async function syncNativePolicy(policy: NativePolicy): Promise<void> {
         whitelist_snapshot: whitelist,
         ends_at: endsAt,
       };
+      const rules = buildRulesForSession(refreshed.mode, blocklist, whitelist, allowDomains);
+      try {
+        await installAndVerifyRules(rules);
+      } catch (error) {
+        console.error("[FocusBlocker] Failed to install rules for refreshed desktop session:", error);
+        return;
+      }
       await storageSet("active_session", refreshed);
       await applyBlockingStateUnlocked();
+      return;
+    }
+
+    const nextMirror = mirrorFromPolicy(policy);
+    const rules = buildRulesForSession(nextMirror.mode, blocklist, whitelist, allowDomains);
+    try {
+      await installAndVerifyRules(rules);
+    } catch (error) {
+      if (!current) {
+        await clearAllRules().catch(() => undefined);
+      }
+      console.error("[FocusBlocker] Failed to install rules for desktop session:", error);
       return;
     }
 
@@ -2308,7 +2349,7 @@ export async function syncNativePolicy(policy: NativePolicy): Promise<void> {
     // extension session that will never start now, so it must not outlive the
     // switch to the desktop session either.
     await setIfChanged("active_challenge", null);
-    await storageSet("active_session", mirrorFromPolicy(policy));
+    await storageSet("active_session", nextMirror);
     await applyBlockingStateUnlocked();
   });
 }

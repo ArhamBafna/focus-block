@@ -750,6 +750,22 @@ impl SessionManager {
                 Err(error) => return store_error(error),
             },
         };
+        if blocklist.len() > focus_store::MAX_LIST_ENTRIES {
+            return IpcResponse::Err {
+                message: format!(
+                    "Session blocklist exceeds the {}-entry limit; trim the list or preset first.",
+                    focus_store::MAX_LIST_ENTRIES
+                ),
+            };
+        }
+        if whitelist.len() > focus_store::MAX_LIST_ENTRIES {
+            return IpcResponse::Err {
+                message: format!(
+                    "Session whitelist exceeds the {}-entry limit; trim the list or preset first.",
+                    focus_store::MAX_LIST_ENTRIES
+                ),
+            };
+        }
         let app_targets = match self.store.app_block_targets() {
             Ok(targets) => targets,
             Err(error) => return store_error(error),
@@ -2006,6 +2022,35 @@ mod tests {
         assert_eq!(
             view.session.whitelist_snapshot,
             vec!["preset-allow.example.com".to_string()]
+        );
+    }
+
+    #[test]
+    fn start_session_rejects_oversized_preset_snapshot() {
+        let db = TempDb::new();
+        let store = db.open();
+        let oversized: Vec<String> = (0..=focus_store::MAX_LIST_ENTRIES)
+            .map(|i| format!("site-{i}.example.com"))
+            .collect();
+        let json = serde_json::to_string(&oversized).expect("serialize oversized list");
+        let preset_id = uuid::Uuid::new_v4();
+        let conn = rusqlite::Connection::open(db.path()).expect("open db");
+        conn.execute(
+            "INSERT INTO presets (id, name, mode, duration_minutes, blocklist_json, whitelist_json) VALUES (?1, 'Legacy Oversized', 'blocklist', 25, ?2, '[]')",
+            rusqlite::params![preset_id.to_string(), json],
+        )
+        .expect("insert oversized legacy preset");
+
+        let (fake, _log) = FakeEnforcer::new(EnforcementMode::KernelEvents);
+        let mut manager = SessionManager::with_enforcement(store, Box::new(fake)).expect("manager");
+        let response = manager.handle_request(IpcRequest::StartSession {
+            mode: focus_core::SessionMode::Blocklist,
+            duration_minutes: 25,
+            preset_id: Some(preset_id),
+        });
+        assert!(
+            matches!(response, IpcResponse::Err { ref message } if message.contains("2000")),
+            "expected oversized preset rejection, got {response:?}"
         );
     }
 

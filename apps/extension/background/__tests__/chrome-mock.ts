@@ -188,16 +188,26 @@ export function installChromeMock(): ChromeMockHandles {
         removeRuleIds?: number[];
         addRules?: chrome.declarativeNetRequest.Rule[];
       }) {
-        stats.dnrUpdateCalls += 1;
-        for (const id of options.removeRuleIds ?? []) {
-          const index = dnrRules.findIndex((rule) => rule.id === id);
-          if (index !== -1) dnrRules.splice(index, 1);
-          stats.rulesRemoved += 1;
-        }
+        const removeIds = new Set(options.removeRuleIds ?? []);
+        const nextRules = dnrRules.filter((rule) => !removeIds.has(rule.id));
         for (const rule of options.addRules ?? []) {
-          dnrRules.push(clone(rule));
-          stats.rulesAdded += 1;
+          nextRules.push(clone(rule));
         }
+
+        const regexCount = nextRules.filter(
+          (rule) => typeof (rule.condition as { regexFilter?: string })?.regexFilter === "string"
+        ).length;
+        if (regexCount > 1000) {
+          throw new Error(`Exceeded MAX_NUMBER_OF_REGEX_RULES (1000): got ${regexCount}`);
+        }
+        if (nextRules.length > 30000) {
+          throw new Error(`Exceeded MAX_NUMBER_OF_DYNAMIC_RULES (30000): got ${nextRules.length}`);
+        }
+
+        stats.dnrUpdateCalls += 1;
+        stats.rulesRemoved += dnrRules.length - (dnrRules.length - removeIds.size);
+        stats.rulesAdded += (options.addRules ?? []).length;
+        dnrRules.splice(0, dnrRules.length, ...nextRules);
       },
     },
   };

@@ -256,7 +256,7 @@ describe("reconcile failure handling", () => {
       mock.dnrRules.filter((rule) => hasMailAllow(rule) || rule.condition?.urlFilter === "||www.mail.com^")
     ).toHaveLength(2);
     expect(
-      mock.dnrRules.some((rule) => rule.condition?.regexFilter?.includes("news"))
+      mock.dnrRules.some((rule) => rule.condition?.urlFilter?.includes("news"))
     ).toBe(true);
   });
 });

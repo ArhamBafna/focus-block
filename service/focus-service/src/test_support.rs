@@ -182,6 +182,10 @@ impl TempDb {
     pub fn open(&self) -> FocusStore {
         FocusStore::open(&self.path).expect("open temp store")
     }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
 }
 
 impl Default for TempDb {

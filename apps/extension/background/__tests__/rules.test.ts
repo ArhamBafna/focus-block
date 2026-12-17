@@ -56,30 +56,37 @@ describe("buildRules", () => {
     expect(blockRules).toHaveLength(2);
     for (const rule of blockRules) {
       expect(rule.action.type).toBe(2);
+      expect(rule.action.redirect?.url).toBe(
+        "chrome-extension://test-extension-id/blocked/index.html?url=example.com"
+      );
+      expect((rule.condition as { regexFilter?: string }).regexFilter).toBeUndefined();
     }
-    const blockFilters = blockRules.map((r) => (r.condition as { regexFilter?: string }).regexFilter);
-    expect(blockFilters).toContain("^https?://([^/]*\\.)?(example\\.com)(/.*)?$");
-    expect(blockFilters).toContain("^https?://([^/]*\\.)?(www\\.example\\.com)(/.*)?$");
+    const blockFilters = blockRules.map((r) => (r.condition as { urlFilter?: string }).urlFilter);
+    expect(blockFilters).toContain("||example.com^");
+    expect(blockFilters).toContain("||www.example.com^");
   });
 
-  it("redirect rules escape dots in the domain so the regex stays valid", () => {
+  it("redirect rules use urlFilter for subdomains without regexFilter", () => {
     const rules = worker.buildRules(["mail.example.com"], [], [], "test-extension-id");
 
-    const regexFilters = rules.map((r) => (r.condition as { regexFilter?: string }).regexFilter);
-    expect(regexFilters).toContain("^https?://([^/]*\\.)?(mail\\.example\\.com)(/.*)?$");
-    expect(regexFilters).toContain("^https?://([^/]*\\.)?(www\\.mail\\.example\\.com)(/.*)?$");
-    for (const filter of regexFilters) {
-      expect(() => new RegExp(filter as string)).not.toThrow();
+    const urlFilters = rules.map((r) => (r.condition as { urlFilter?: string }).urlFilter);
+    expect(urlFilters).toContain("||mail.example.com^");
+    expect(urlFilters).toContain("||www.mail.example.com^");
+    for (const rule of rules) {
+      expect((rule.condition as { regexFilter?: string }).regexFilter).toBeUndefined();
     }
   });
 
-  it("wildcard entry produces an escaped regexFilter", () => {
+  it("wildcard entry produces a urlFilter redirect rule", () => {
     const rules = worker.buildRules(["*game"], [], [], "test-extension-id");
 
     expect(rules).toHaveLength(1);
-    const condition = rules[0].condition as { regexFilter?: string };
-    expect(condition.regexFilter).toBe("^https?://.*game.*");
-    expect(() => new RegExp(condition.regexFilter as string)).not.toThrow();
+    const condition = rules[0].condition as { urlFilter?: string; regexFilter?: string };
+    expect(condition.urlFilter).toBe("*game*");
+    expect(condition.regexFilter).toBeUndefined();
+    expect(rules[0].action.redirect?.url).toBe(
+      "chrome-extension://test-extension-id/blocked/index.html?url=game"
+    );
   });
 
   it("metacharacter entries are skipped entirely instead of corrupting the rule set", () => {
@@ -92,15 +99,29 @@ describe("buildRules", () => {
     );
 
     expect(rules).toHaveLength(2);
-    const patterns = rules.map((r) => ((r.condition as { regexFilter?: string }).regexFilter ??
-      (r.condition as { urlFilter?: string }).urlFilter) as string);
-    expect(patterns).toContain("^https?://([^/]*\\.)?(good\\.com)(/.*)?$");
-    expect(patterns).toContain("^https?://([^/]*\\.)?(www\\.good\\.com)(/.*)?$");
+    const patterns = rules.map((r) => (r.condition as { urlFilter?: string }).urlFilter as string);
+    expect(patterns).toContain("||good.com^");
+    expect(patterns).toContain("||www.good.com^");
     const joined = patterns.join("|");
     expect(joined).not.toContain("*foo");
     expect(joined).not.toContain("bad");
     expect(warnSpy).toHaveBeenCalled();
     warnSpy.mockRestore();
+  });
+
+  it("installs 2,000 blocklist domains without hitting Chrome's 1,000 regex rule limit", async () => {
+    const domains = Array.from({ length: 2000 }, (_, i) => ({
+      id: i + 1,
+      domain: `site-${i}.example.com`,
+    }));
+    mock.data.set("blocklist", domains);
+    mock.data.set("whitelist", []);
+
+    await worker.startSession("blocklist", 25);
+
+    expect(mock.dnrRules).toHaveLength(4000);
+    const active = mock.data.get("active_session") as { status?: string } | null;
+    expect(active?.status).toBe("active");
   });
 
   it("whitelist allow rules outrank blocklist redirects on the same domain", () => {
@@ -180,6 +201,89 @@ describe("requestReconcile failure handling", () => {
 
     fail = false;
     await expect(worker.requestReconcile()).resolves.toBeUndefined();
+    errorSpy.mockRestore();
+  });
+
+  it("does not commit active_session for a scheduled session when rule installation fails", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const chromeDnr = (
+      globalThis as unknown as {
+        chrome: {
+          declarativeNetRequest: {
+            updateDynamicRules: (opts: unknown) => Promise<void>;
+          };
+        };
+      }
+    ).chrome.declarativeNetRequest;
+    chromeDnr.updateDynamicRules = async (opts: unknown) => {
+      const addRules = (opts as { addRules?: unknown[] })?.addRules ?? [];
+      if (addRules.length > 0) {
+        throw new Error("Simulated DNR rejection");
+      }
+    };
+
+    const now = new Date();
+    const startMin = now.getHours() * 60 + now.getMinutes();
+    const endMin = (startMin + 60) % (24 * 60);
+    const fmt = (m: number) =>
+      `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+    mock.data.set("blocklist", [{ id: 1, domain: "example.com" }]);
+    mock.data.set("schedules", [
+      {
+        id: "sched-1",
+        start_time: fmt(startMin),
+        end_time: fmt(endMin === 0 ? 1439 : endMin),
+        mode: "blocklist",
+        days_of_week: [now.getDay()],
+        ends_on: null,
+      },
+    ]);
+
+    await worker.requestReconcile();
+    expect(mock.data.get("active_session") ?? null).toBeNull();
+    expect(mock.dnrRules).toHaveLength(0);
+    errorSpy.mockRestore();
+  });
+
+  it("does not commit active_session for syncNativePolicy when rule installation fails or list is oversized", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const oversized = Array.from({ length: worker.MAX_STORED_LIST_ENTRIES + 1 }, (_, i) => `s${i}.example.com`);
+
+    await worker.syncNativePolicy({
+      active: true,
+      mode: "blocklist",
+      expires_at: new Date(Date.now() + 1200_000).toISOString(),
+      blocklist: oversized,
+      whitelist: [],
+    });
+    expect(mock.data.get("active_session") ?? null).toBeNull();
+
+    const chromeDnr = (
+      globalThis as unknown as {
+        chrome: {
+          declarativeNetRequest: {
+            updateDynamicRules: (opts: unknown) => Promise<void>;
+          };
+        };
+      }
+    ).chrome.declarativeNetRequest;
+    chromeDnr.updateDynamicRules = async (opts: unknown) => {
+      const addRules = (opts as { addRules?: unknown[] })?.addRules ?? [];
+      if (addRules.length > 0) {
+        throw new Error("Simulated DNR rejection");
+      }
+    };
+
+    await worker.syncNativePolicy({
+      active: true,
+      mode: "blocklist",
+      expires_at: new Date(Date.now() + 1200_000).toISOString(),
+      blocklist: ["example.com"],
+      whitelist: [],
+    });
+    expect(mock.data.get("active_session") ?? null).toBeNull();
+    expect(mock.dnrRules).toHaveLength(0);
     errorSpy.mockRestore();
   });
 });

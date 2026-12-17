@@ -535,6 +535,27 @@ impl FocusStore {
         Ok(presets)
     }
 
+    fn sanitize_preset_domains(
+        list_name: &str,
+        domains: Vec<String>,
+    ) -> Result<Vec<String>, StoreError> {
+        let mut seen = std::collections::HashSet::with_capacity(domains.len());
+        let mut normalized = Vec::with_capacity(domains.len());
+        for raw in domains {
+            let domain = normalize_domain_or_wildcard(&raw)
+                .ok_or_else(|| StoreError::Message(format!("invalid domain in {list_name}: {raw}")))?;
+            if seen.insert(domain.clone()) {
+                if normalized.len() >= MAX_LIST_ENTRIES {
+                    return Err(StoreError::Message(format!(
+                        "{list_name} is limited to {MAX_LIST_ENTRIES} entries"
+                    )));
+                }
+                normalized.push(domain);
+            }
+        }
+        Ok(normalized)
+    }
+
     pub fn create_preset(
         &self,
         name: &str,
@@ -543,6 +564,8 @@ impl FocusStore {
         blocklist: Vec<String>,
         whitelist: Vec<String>,
     ) -> Result<Preset, StoreError> {
+        let blocklist = Self::sanitize_preset_domains("blocklist", blocklist)?;
+        let whitelist = Self::sanitize_preset_domains("whitelist", whitelist)?;
         let preset = Preset {
             id: Uuid::new_v4(),
             name: name.to_string(),
@@ -1803,5 +1826,43 @@ mod tests {
             .get_preset(Uuid::new_v4())
             .expect("get absent")
             .is_none());
+    }
+
+    #[test]
+    fn create_preset_enforces_max_list_entries_and_normalizes_domains() {
+        let store = memory_store();
+        let at_limit: Vec<String> = (0..MAX_LIST_ENTRIES)
+            .map(|i| format!("site-{i}.example.com"))
+            .collect();
+        let preset = store
+            .create_preset(
+                "At Limit",
+                SessionMode::Blocklist,
+                25,
+                at_limit,
+                vec!["  DOCS.RS  ".into(), "docs.rs".into()],
+            )
+            .expect("preset at limit should succeed");
+        assert_eq!(preset.blocklist.len(), MAX_LIST_ENTRIES);
+        assert_eq!(preset.whitelist, vec!["docs.rs".to_string()]);
+
+        let over_limit: Vec<String> = (0..=MAX_LIST_ENTRIES)
+            .map(|i| format!("site-{i}.example.com"))
+            .collect();
+        let err = store
+            .create_preset("Over Limit", SessionMode::Blocklist, 25, over_limit, vec![])
+            .expect_err("preset over limit should be rejected");
+        assert!(err.to_string().contains("2000"));
+
+        let invalid = store
+            .create_preset(
+                "Bad Domain",
+                SessionMode::Blocklist,
+                25,
+                vec!["not a domain".into()],
+                vec![],
+            )
+            .expect_err("invalid domain in preset should be rejected");
+        assert!(invalid.to_string().contains("invalid domain"));
     }
 }
