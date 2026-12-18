@@ -8,6 +8,8 @@ mod session_manager;
 #[cfg(test)]
 mod real_enforcement;
 #[cfg(test)]
+mod session_properties;
+#[cfg(test)]
 mod test_support;
 
 use tracing_subscriber::EnvFilter;
