@@ -7,8 +7,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
-use tracing::{error, info, warn};
+#[cfg(windows)]
+use tracing::warn;
+use tracing::{error, info};
 
+#[cfg(windows)]
 const SERVICE_NAME: &str = "FocusBlockService";
 
 /// Upper bound for session finalization during shutdown. Bounded so an active

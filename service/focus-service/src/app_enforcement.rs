@@ -1404,14 +1404,6 @@ impl AppEnforcer {
     pub fn clear_last_blocked_app(&mut self) {
         self.last_blocked = None;
     }
-
-    pub fn is_using_fallback(&self) -> bool {
-        false
-    }
-
-    pub fn mode(&self) -> EnforcementMode {
-        EnforcementMode::Inactive
-    }
 }
 
 #[cfg(not(windows))]
