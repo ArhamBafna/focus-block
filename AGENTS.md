@@ -6,13 +6,9 @@ The functionality should mimic apps like freedom.to + additional features not in
 
 The UI/UX Design should be that of wisprflow.com (design tokens and palettes are implemented in `apps/desktop/src/App.css` and `apps/extension/popup/App.css`). When creating any visual modifications, those must be used as reference.
 
-For Chrome extensions, use following:
+For Chrome extensions, use:
 
-.agents\skills\chrome-extension\SKILL.md: Maps background architecture and routes u to exact network-level blocking rules.
-
-.agents\skills\chrome-extensions\SKILL.md: Enforces official Google compliance and Manifest V3 docs.
-
- .agents\skills\chrome-devtools-cli\SKILL.md: CLI automation for Chrome debugging (inspect DOM, network, console, performance metrics via isolated browser).
+- `.agents\skills\chrome-extension\SKILL.md`: Manifest V3 architecture, background service worker, `declarativeNetRequest` blocking rules, storage, and TypeScript/Vite build.
 
 - There are two user-facing parts: desktop app `apps/desktop/` and Chrome extension `apps/extension/`. For feature request, find which part(s) affected and change.
 
