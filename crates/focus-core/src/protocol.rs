@@ -86,11 +86,23 @@ pub struct MathChallengeAnswer {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ChallengeProof {
     Countdown,
-    Typing { text: String },
-    Pattern { #[ts(type = "number[]")] sequence: Vec<i64> },
-    Math { answers: Vec<MathChallengeAnswer> },
-    Reflection { text: String },
-    Bypass { #[ts(type = "number")] clicks: i64 },
+    Typing {
+        text: String,
+    },
+    Pattern {
+        #[ts(type = "number[]")]
+        sequence: Vec<i64>,
+    },
+    Math {
+        answers: Vec<MathChallengeAnswer>,
+    },
+    Reflection {
+        text: String,
+    },
+    Bypass {
+        #[ts(type = "number")]
+        clicks: i64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
