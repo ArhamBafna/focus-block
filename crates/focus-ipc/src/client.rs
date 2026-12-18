@@ -84,8 +84,6 @@ mod imp {
     use std::io;
     use std::time::Duration;
 
-    pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
-
     fn unsupported() -> io::Error {
         io::Error::new(io::ErrorKind::Unsupported, "IPC only supported on Windows")
     }
