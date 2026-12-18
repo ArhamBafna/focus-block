@@ -38,6 +38,7 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 rusqlite = { workspace = true }
+proptest = "1"
 
 
 [target.'cfg(windows)'.dependencies]
