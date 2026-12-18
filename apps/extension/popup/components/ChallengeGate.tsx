@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { AppSettings, ChallengeProof } from "../lib/ipc";
 import { useSingleFlight } from "../lib/singleFlight";
 import { setupModalDialog } from "@shared";
@@ -221,22 +221,23 @@ function CountdownChallenge({
   onSuccess: () => void;
 }) {
   const durationSec = countdownDurationSec || settings.challenge_countdown_duration || 30;
-  const computeRemaining = () => computeCountdownRemaining(durationSec, mintedAt);
 
-  const [timeLeft, setTimeLeft] = useState(computeRemaining);
+  const [timeLeft, setTimeLeft] = useState(() =>
+    computeCountdownRemaining(durationSec, mintedAt)
+  );
   const [breathePhase, setBreathePhase] = useState("Breathe In");
 
   useEffect(() => {
-    setTimeLeft(computeRemaining());
+    const compute = () => computeCountdownRemaining(durationSec, mintedAt);
+    setTimeLeft(compute());
     const t = setInterval(() => {
       if (typeof mintedAt === "number") {
-        setTimeLeft(computeRemaining());
+        setTimeLeft(compute());
       } else {
         setTimeLeft((l) => (l > 0 ? l - 1 : 0));
       }
     }, 250);
     return () => clearInterval(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mintedAt, durationSec]);
 
   useEffect(() => {
@@ -409,7 +410,22 @@ function PatternChallenge({
     };
   }, []);
 
-  const startLevel = (lvl: number, forceReset = false) => {
+  const playSequence = useCallback(async (seq: number[]) => {
+    setPlaying(true);
+    await new Promise(r => setTimeout(r, 600));
+    for (let i = 0; i < seq.length; i++) {
+      if (!aliveRef.current) return;
+      setActiveBlock(seq[i]);
+      await new Promise(r => setTimeout(r, 400));
+      if (!aliveRef.current) return;
+      setActiveBlock(null);
+      await new Promise(r => setTimeout(r, 200));
+    }
+    if (!aliveRef.current) return;
+    setPlaying(false);
+  }, []);
+
+  const startLevel = useCallback((lvl: number, forceReset = false) => {
     setSequence(prev => {
       let newSeq: number[];
       if (lvl === 1 || forceReset || prev.length === 0) {
@@ -425,26 +441,11 @@ function PatternChallenge({
       return newSeq;
     });
     setLevel(lvl);
-  };
+  }, [playSequence]);
 
   useEffect(() => {
     startLevel(1, true);
-  }, []);
-
-  const playSequence = async (seq: number[]) => {
-    setPlaying(true);
-    await new Promise(r => setTimeout(r, 600));
-    for (let i = 0; i < seq.length; i++) {
-      if (!aliveRef.current) return;
-      setActiveBlock(seq[i]);
-      await new Promise(r => setTimeout(r, 400));
-      if (!aliveRef.current) return;
-      setActiveBlock(null);
-      await new Promise(r => setTimeout(r, 200));
-    }
-    if (!aliveRef.current) return;
-    setPlaying(false);
-  };
+  }, [startLevel]);
 
   const handleBlockClick = (index: number) => {
     if (playing || showError || levelSuccess || submitting || sequence.length === 0) return;

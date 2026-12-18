@@ -44,8 +44,7 @@ mod imp {
             timeout: Duration,
         ) -> io::Result<IpcResponse> {
             let deadline = Instant::now() + timeout;
-            match tokio::time::timeout(timeout, Self::request_inner(pipe_name, req, deadline))
-                .await
+            match tokio::time::timeout(timeout, Self::request_inner(pipe_name, req, deadline)).await
             {
                 Ok(result) => result,
                 Err(_) => Err(timeout_error()),

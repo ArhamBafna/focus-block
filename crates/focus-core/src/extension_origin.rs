@@ -78,9 +78,7 @@ pub struct InvalidExtensionIdError;
 
 /// Parses the contents of a `focusblock-web-store-extension-id.txt` file into a canonical origin.
 /// Returns `Ok(Some(origin))` when valid, `Ok(None)` when blank, or `Err(InvalidExtensionIdError)` when non-empty and invalid.
-pub fn parse_web_store_extension_id(
-    text: &str,
-) -> Result<Option<String>, InvalidExtensionIdError> {
+pub fn parse_web_store_extension_id(text: &str) -> Result<Option<String>, InvalidExtensionIdError> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Ok(None);
@@ -240,10 +238,8 @@ mod tests {
 
     impl TempDir {
         fn new() -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "focus-core-origin-test-{}",
-                uuid::Uuid::new_v4()
-            ));
+            let path = std::env::temp_dir()
+                .join(format!("focus-core-origin-test-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&path).expect("create temp dir");
             Self(path)
         }
@@ -257,10 +253,7 @@ mod tests {
 
     #[test]
     fn normalizes_origins_and_validates_ids() {
-        assert_eq!(
-            normalize_origin(" ABCDEF/ "),
-            "chrome-extension://abcdef/"
-        );
+        assert_eq!(normalize_origin(" ABCDEF/ "), "chrome-extension://abcdef/");
         assert_eq!(
             normalize_origin("chrome-extension://GMLBMOEEJGJGMEFFEMFELECNMBIGLFLD/"),
             format!("chrome-extension://{DEV_EXTENSION_ID}/")
@@ -308,8 +301,11 @@ mod tests {
         let subdir = temp.0.join("FocusBlock");
         std::fs::create_dir_all(&subdir).expect("create FocusBlock subdir");
         let file_id = "ponmlkjihgfedcbaponmlkjihgfedcba";
-        std::fs::write(subdir.join(WEB_STORE_EXTENSION_ID_FILENAME), format!("{file_id}\n"))
-            .expect("write id file");
+        std::fs::write(
+            subdir.join(WEB_STORE_EXTENSION_ID_FILENAME),
+            format!("{file_id}\n"),
+        )
+        .expect("write id file");
 
         let env_id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
         assert_eq!(

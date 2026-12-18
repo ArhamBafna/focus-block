@@ -1,9 +1,9 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { MagnifyingGlass } from "@phosphor-icons/react/MagnifyingGlass";
 import { X } from "@phosphor-icons/react/X";
 import { motion, AnimatePresence } from "framer-motion";
 import { getAppIcon, listInstalledApps, type DiscoveredApp } from "../lib/app-picker";
-import type { AppBlockEntry } from "../lib/ipc";
+import type { AppBlockEntry, AppBlockTarget } from "../lib/ipc";
 import { setupModalDialog } from "@shared";
 
 export type { DiscoveredApp };
@@ -71,7 +71,7 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   onToggleApp: (app: DiscoveredApp) => void;
-  blockedApps: Array<DiscoveredApp | AppBlockEntry>;
+  blockedApps: Array<DiscoveredApp | AppBlockEntry | AppBlockTarget>;
 }
 
 export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Props) {
@@ -118,10 +118,11 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
           setLoading(false);
         });
     }
-  }, [isOpen]);
+  }, [isOpen, apps.length]);
 
-  const filteredApps = apps.filter((app) =>
-    app.displayName.toLowerCase().includes(search.toLowerCase())
+  const filteredApps = useMemo(
+    () => apps.filter((app) => app.displayName.toLowerCase().includes(search.toLowerCase())),
+    [apps, search]
   );
 
   useEffect(() => {
@@ -206,13 +207,13 @@ export function AppPickerModal({ isOpen, onClose, onToggleApp, blockedApps }: Pr
     return () => {
       isMounted = false;
     };
-  }, [isOpen, apps.length, search]);
+  }, [isOpen, apps, filteredApps]);
 
   const categories = Array.from(new Set(filteredApps.map((a) => a.category))).sort();
 
   const isBlocked = (app: DiscoveredApp) => {
-    return blockedApps.some((b: any) => {
-      const bTarget = b.target || b;
+    return blockedApps.some((entry) => {
+      const bTarget = "target" in entry ? entry.target : entry;
       if (app.target.kind === "executable" && bTarget.kind === "executable") {
         return (
           app.target.path.toLowerCase() === bTarget.path.toLowerCase()

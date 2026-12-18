@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { ipc, AppBlockEntry, AppBlockTarget, DomainEntry } from "../lib/ipc";
+import { ipc, AppBlockEntry, AppBlockTarget, DomainEntry, errorMessage } from "../lib/ipc";
 import { useServiceStatus } from "../components/ServiceStatusProvider";
 import { ServiceStatusNotice } from "../components/ServiceStatusNotice";
 import { ListEmpty, ListLoadError, ListLoading, useLoadState } from "../components/LoadState";
@@ -43,29 +43,31 @@ export default function Blocklists() {
   const sessionActive = !unreachable && Boolean(status?.active_session);
 
   const domainsLoad = useLoadState(setError);
+  const domainsRunLoad = domainsLoad.runLoad;
   const handleAppsRefreshError = useCallback((text: string) => {
     setAppNotice({ tone: "error", text });
   }, []);
   const appsLoad = useLoadState(handleAppsRefreshError);
+  const appsRunLoad = appsLoad.runLoad;
 
   const loadDomains = useCallback(
     () =>
-      domainsLoad.runLoad(
+      domainsRunLoad(
         () => ipc.listBlocklist(),
         (list) => setDomains(Array.isArray(list) ? list : []),
         "Could not load blocklist.",
       ),
-    [domainsLoad.runLoad],
+    [domainsRunLoad],
   );
 
   const loadAppTargets = useCallback(
     () =>
-      appsLoad.runLoad(
+      appsRunLoad(
         () => ipc.listAppBlockTargets(),
         (res) => setAppTargets(Array.isArray(res?.targets) ? res.targets : []),
         "Could not load app targets.",
       ),
-    [appsLoad.runLoad],
+    [appsRunLoad],
   );
 
   useEffect(() => {
@@ -105,8 +107,8 @@ export default function Blocklists() {
       }
       const res = await ipc.listAppBlockTargets();
       setAppTargets(Array.isArray(res?.targets) ? res.targets : []);
-    } catch (e: any) {
-      setAppNotice({ tone: "error", text: e?.message || "Failed to update blocked application." });
+    } catch (e) {
+      setAppNotice({ tone: "error", text: errorMessage(e) || "Failed to update blocked application." });
     }
   };
 
@@ -118,8 +120,8 @@ export default function Blocklists() {
       await ipc.addBlocklist(newDomain);
       setNewDomain("");
       void loadDomains();
-    } catch (e: any) {
-      setError(e?.message || String(e));
+    } catch (e) {
+      setError(errorMessage(e));
     }
   };
 
@@ -130,8 +132,8 @@ export default function Blocklists() {
       await ipc.addAppBlockTarget(target);
       setAppTargets((await ipc.listAppBlockTargets()).targets);
       setAppNotice({ tone: "success", text: successMessage });
-    } catch (e: any) {
-      setAppNotice({ tone: "error", text: e?.message || "Could not add app target." });
+    } catch (e) {
+      setAppNotice({ tone: "error", text: errorMessage(e) || "Could not add app target." });
     } finally {
       setAppActionLoading(false);
     }
@@ -141,8 +143,8 @@ export default function Blocklists() {
     try {
       const path = await pickExecutable();
       if (path) await addAppTarget({ kind: "executable", path }, "Executable added to app blocking.");
-    } catch (e: any) {
-      setAppNotice({ tone: "error", text: e?.message || "Could not open executable picker." });
+    } catch (e) {
+      setAppNotice({ tone: "error", text: errorMessage(e) || "Could not open executable picker." });
     }
   };
 
@@ -158,8 +160,8 @@ export default function Blocklists() {
       if (apps.length === 0) {
         setAppNotice({ tone: "error", text: "No Microsoft Store apps were found for this Windows account." });
       }
-    } catch (e: any) {
-      setAppNotice({ tone: "error", text: e?.message || "Could not list Microsoft Store apps." });
+    } catch (e) {
+      setAppNotice({ tone: "error", text: errorMessage(e) || "Could not list Microsoft Store apps." });
     } finally {
       setStoreAppsLoading(false);
     }
@@ -180,8 +182,8 @@ export default function Blocklists() {
       await ipc.removeAppBlockTarget(id);
       setAppTargets((await ipc.listAppBlockTargets()).targets);
       setAppNotice({ tone: "success", text: "App target removed." });
-    } catch (e: any) {
-      setAppNotice({ tone: "error", text: e?.message || "Could not remove app target." });
+    } catch (e) {
+      setAppNotice({ tone: "error", text: errorMessage(e) || "Could not remove app target." });
     } finally {
       setAppActionLoading(false);
     }
@@ -344,8 +346,8 @@ export default function Blocklists() {
                     try {
                       await ipc.removeBlocklist(d.id);
                       void loadDomains();
-                    } catch (e: any) {
-                      setError(e?.message || String(e));
+                    } catch (e) {
+                      setError(errorMessage(e));
                     }
                   }}
                   style={{

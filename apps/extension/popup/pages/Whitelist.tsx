@@ -6,6 +6,7 @@ import {
   TemporaryAllowEntry,
   TemporaryAllowPrepareResult,
   TemporaryAllowUnit,
+  errorMessage,
 } from "../lib/ipc";
 import { Clock, Plus, Trash } from "@phosphor-icons/react";
 import { ListEmpty, ListLoadError, ListLoading, useLoadState } from "../components/LoadState";
@@ -121,6 +122,8 @@ export function TemporaryAllowModal({
   onCancelRef.current = onCancel;
   const submittingRef = useRef(submitting);
   submittingRef.current = submitting;
+  // The dialog is wired once on mount; only its initial step matters for focus.
+  const initialStepRef = useRef(step);
 
   useEffect(() => {
     return setupModalDialog({
@@ -130,9 +133,8 @@ export function TemporaryAllowModal({
           onCancelRef.current();
         }
       },
-      initialFocus: step === "wait" ? cancelButtonRef.current : undefined,
+      initialFocus: initialStepRef.current === "wait" ? cancelButtonRef.current : undefined,
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -476,8 +478,8 @@ export default function Whitelist() {
                       try {
                         await ipc.removeWhitelist(entry.id);
                         await fetchDomains();
-                      } catch (e: any) {
-                        setError(e?.message || String(e));
+                      } catch (e) {
+                        setError(errorMessage(e));
                       }
                     }} style={removeButtonStyle}>
                       <Trash size={14} weight="bold" />

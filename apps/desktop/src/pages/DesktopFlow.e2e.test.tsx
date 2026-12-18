@@ -57,7 +57,7 @@ const listBlocklist = vi.mocked(ipc.listBlocklist);
 const listWhitelist = vi.mocked(ipc.listWhitelist);
 const listInstalledApps = vi.mocked(appPicker.listInstalledApps);
 
-(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 beforeEach(() => {
   vi.clearAllMocks();

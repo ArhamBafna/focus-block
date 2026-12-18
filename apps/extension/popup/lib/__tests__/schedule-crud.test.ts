@@ -5,18 +5,17 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { installChromeMock, type ChromeMockHandles } from "../../../background/__tests__/chrome-mock";
+import { installChromeMock } from "../../../background/__tests__/chrome-mock";
 
 type IpcModule = typeof import("../ipc");
 type StorageModule = typeof import("../storage");
 
-let mock: ChromeMockHandles;
 let ipc: IpcModule["ipc"];
 let storage: StorageModule;
 
 beforeEach(async () => {
   vi.resetModules();
-  mock = installChromeMock();
+  installChromeMock();
   await import("../../../background/service-worker");
   const importedIpc = await import("../ipc");
   ipc = importedIpc.ipc;

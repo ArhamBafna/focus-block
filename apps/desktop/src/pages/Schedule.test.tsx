@@ -103,7 +103,7 @@ describe("Schedule UI Component", () => {
         ends_on: null,
       },
     ]);
-    deleteSchedule.mockResolvedValue(null as any);
+    deleteSchedule.mockResolvedValue(null);
 
     await act(async () => {
       render(<Schedule />);

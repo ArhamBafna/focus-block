@@ -228,13 +228,13 @@ pub fn find_target_executable(base_name: &str) -> Option<PathBuf> {
     // the target root from this test executable, even when Cargo adds nested
     // `build/<package>/<hash>/out` directories.
     if let Ok(current) = std::env::current_exe() {
-        profile = current
-            .ancestors()
-            .find_map(|path| match path.file_name().and_then(|name| name.to_str()) {
+        profile = current.ancestors().find_map(|path| {
+            match path.file_name().and_then(|name| name.to_str()) {
                 Some("debug") => Some("debug"),
                 Some("release") => Some("release"),
                 _ => None,
-            });
+            }
+        });
         if let Some(target) = current
             .ancestors()
             .find(|path| path.file_name().is_some_and(|name| name == "target"))

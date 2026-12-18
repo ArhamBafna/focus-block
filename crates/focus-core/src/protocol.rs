@@ -769,21 +769,31 @@ mod tests {
         let empty_presets = serde_json::to_value(ResponseData::Presets(vec![])).unwrap();
         let empty_sessions = serde_json::to_value(ResponseData::Sessions(vec![])).unwrap();
         let empty_app_targets =
-            serde_json::to_value(ResponseData::AppTargets(AppBlockTargetList { targets: vec![] }))
-                .unwrap();
+            serde_json::to_value(ResponseData::AppTargets(AppBlockTargetList {
+                targets: vec![],
+            }))
+            .unwrap();
         let empty_schedules =
             serde_json::to_value(ResponseData::Schedules(ScheduleList { schedules: vec![] }))
                 .unwrap();
-        let empty_temp_allows = serde_json::to_value(ResponseData::TemporaryAllows(
-            TemporaryAllowList {
+        let empty_temp_allows =
+            serde_json::to_value(ResponseData::TemporaryAllows(TemporaryAllowList {
                 temporary_allows: vec![],
-            },
-        ))
-        .unwrap();
+            }))
+            .unwrap();
 
-        assert_eq!(empty_domains, serde_json::json!({ "kind": "domains", "value": [] }));
-        assert_eq!(empty_presets, serde_json::json!({ "kind": "presets", "value": [] }));
-        assert_eq!(empty_sessions, serde_json::json!({ "kind": "sessions", "value": [] }));
+        assert_eq!(
+            empty_domains,
+            serde_json::json!({ "kind": "domains", "value": [] })
+        );
+        assert_eq!(
+            empty_presets,
+            serde_json::json!({ "kind": "presets", "value": [] })
+        );
+        assert_eq!(
+            empty_sessions,
+            serde_json::json!({ "kind": "sessions", "value": [] })
+        );
         assert_eq!(
             empty_app_targets,
             serde_json::json!({ "kind": "app_targets", "value": { "targets": [] } })
@@ -955,10 +965,16 @@ mod tests {
         for (raw, expected_ts) in [
             (r#"{"cmd":"AddBlocklist","data":{"domain":"a.com"}}"#, 0_i64),
             (r#"{"cmd":"RemoveBlocklist","data":{"id":1}}"#, 0_i64),
-            (r#"{"cmd":"RemoveBlocklistDomain","data":{"domain":"a.com"}}"#, 0_i64),
+            (
+                r#"{"cmd":"RemoveBlocklistDomain","data":{"domain":"a.com"}}"#,
+                0_i64,
+            ),
             (r#"{"cmd":"AddWhitelist","data":{"domain":"b.com"}}"#, 0_i64),
             (r#"{"cmd":"RemoveWhitelist","data":{"id":2}}"#, 0_i64),
-            (r#"{"cmd":"RemoveWhitelistDomain","data":{"domain":"b.com"}}"#, 0_i64),
+            (
+                r#"{"cmd":"RemoveWhitelistDomain","data":{"domain":"b.com"}}"#,
+                0_i64,
+            ),
         ] {
             let decoded: IpcRequest = serde_json::from_str(raw).expect("decode legacy");
             let actual_ts = match decoded {

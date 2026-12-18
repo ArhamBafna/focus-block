@@ -273,7 +273,9 @@ impl FocusStore {
         // an unbounded list both pushes the policy snapshot past the 1 MiB
         // native-messaging frame cap and, in the browser, walks the whole bridge
         // off Chrome's dynamic-rule ceiling (FB-SEC-006, FB-SEC-011).
-        let count: i64 = tx.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))?;
+        let count: i64 = tx.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })?;
         if count >= MAX_LIST_ENTRIES as i64 {
             return Err(StoreError::Message(format!(
                 "this list is limited to {MAX_LIST_ENTRIES} entries"
@@ -542,8 +544,9 @@ impl FocusStore {
         let mut seen = std::collections::HashSet::with_capacity(domains.len());
         let mut normalized = Vec::with_capacity(domains.len());
         for raw in domains {
-            let domain = normalize_domain_or_wildcard(&raw)
-                .ok_or_else(|| StoreError::Message(format!("invalid domain in {list_name}: {raw}")))?;
+            let domain = normalize_domain_or_wildcard(&raw).ok_or_else(|| {
+                StoreError::Message(format!("invalid domain in {list_name}: {raw}"))
+            })?;
             if seen.insert(domain.clone()) {
                 if normalized.len() >= MAX_LIST_ENTRIES {
                     return Err(StoreError::Message(format!(
@@ -874,7 +877,9 @@ fn row_to_session(row: &rusqlite::Row<'_>) -> Result<Session, StoreError> {
         .map(|s| {
             DateTime::parse_from_rfc3339(&s)
                 .map(|d| d.with_timezone(&Utc))
-                .map_err(|e| StoreError::CorruptRow(format!("invalid ended_at timestamp {s:?}: {e}")))
+                .map_err(|e| {
+                    StoreError::CorruptRow(format!("invalid ended_at timestamp {s:?}: {e}"))
+                })
         })
         .transpose()?;
     let planned_duration_sec = u64::try_from(planned_duration_raw).map_err(|_| {
@@ -897,13 +902,14 @@ fn row_to_session(row: &rusqlite::Row<'_>) -> Result<Session, StoreError> {
         .and_then(|raw| match serde_json::from_str(&raw) {
             Ok(parsed) => Some(parsed),
             Err(e) => {
-                tracing::warn!("unparseable temporary_allows JSON in database ({e}), using empty list");
+                tracing::warn!(
+                    "unparseable temporary_allows JSON in database ({e}), using empty list"
+                );
                 None
             }
         })
         .unwrap_or_default();
-    let temp_allow_count: u32 =
-        u32::try_from(row.get::<_, i64>(12)?.max(0)).unwrap_or(0);
+    let temp_allow_count: u32 = u32::try_from(row.get::<_, i64>(12)?.max(0)).unwrap_or(0);
 
     let id = codec::parse_id(&row.get::<_, String>(0)?)
         .map_err(|e| StoreError::CorruptRow(e.to_string()))?;
@@ -1408,8 +1414,12 @@ mod tests {
     #[test]
     fn stop_challenge_setting_defaults_apply_even_when_rows_are_absent() {
         let store = memory_store();
-        assert!(store.get_setting_bool("stop_challenge_lockdown").expect("read"));
-        assert!(!store.get_setting_bool("stop_challenge_focus").expect("read"));
+        assert!(store
+            .get_setting_bool("stop_challenge_lockdown")
+            .expect("read"));
+        assert!(!store
+            .get_setting_bool("stop_challenge_focus")
+            .expect("read"));
 
         store
             .conn
@@ -1418,8 +1428,12 @@ mod tests {
                 [],
             )
             .expect("delete rows");
-        assert!(store.get_setting_bool("stop_challenge_lockdown").expect("fallback"));
-        assert!(!store.get_setting_bool("stop_challenge_focus").expect("fallback"));
+        assert!(store
+            .get_setting_bool("stop_challenge_lockdown")
+            .expect("fallback"));
+        assert!(!store
+            .get_setting_bool("stop_challenge_focus")
+            .expect("fallback"));
     }
 
     #[test]
@@ -1639,7 +1653,10 @@ mod tests {
         store
             .remove_blocklist_domain_at("legacy-block.com", 1_000)
             .expect("remove migrated row");
-        assert!(store.blocklist_domains().expect("blocklist empty").is_empty());
+        assert!(store
+            .blocklist_domains()
+            .expect("blocklist empty")
+            .is_empty());
         assert_eq!(
             store
                 .add_blocklist_at("legacy-block.com", 500)
@@ -1676,7 +1693,10 @@ mod tests {
         store
             .remove_blocklist_domain_at("*GAME", 200)
             .expect("remove wildcard by domain");
-        assert!(store.blocklist_domains().expect("blocklist empty").is_empty());
+        assert!(store
+            .blocklist_domains()
+            .expect("blocklist empty")
+            .is_empty());
 
         // Convenience default-timestamp helpers order sequentially within the same ms.
         store.add_blocklist("fast.example").expect("default add");
@@ -1716,10 +1736,13 @@ mod tests {
             )
             .expect("insert corrupt history row");
 
-        let mut valid_history = Session::new(SessionMode::Blocklist, 60, vec![], vec![], vec![], None);
+        let mut valid_history =
+            Session::new(SessionMode::Blocklist, 60, vec![], vec![], vec![], None);
         valid_history.status = SessionStatus::Completed;
         valid_history.ended_at = Some(Utc::now());
-        store.save_session(&valid_history).expect("save valid history");
+        store
+            .save_session(&valid_history)
+            .expect("save valid history");
 
         assert!(matches!(
             read_session_row(&store, bad_active_id),

@@ -35,6 +35,8 @@ jobs:
       # Pinned to a commit: `@stable` is a force-updated branch, so the action's
       # code could change between runs with no commit in this repository.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Wait for Linux dependencies
         timeout-minutes: 25
@@ -45,6 +47,10 @@ jobs:
           done
           cat "$RUNNER_TEMP/focus-apt.log"
           exit "$(cat "$RUNNER_TEMP/focus-apt-status")"
+      - name: Check Rust formatting
+        run: cargo fmt --check
+      - name: Clippy (deny warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Run all Rust tests
         run: cargo test --workspace
 
@@ -63,6 +69,8 @@ jobs:
           cache-dependency-path: apps/desktop/package-lock.json
       - name: Install dependencies
         run: npm ci
+      - name: Lint
+        run: npm run lint
       - name: Typecheck and unit tests
         run: npm test
       - name: Build desktop frontend
@@ -83,6 +91,8 @@ jobs:
           cache-dependency-path: apps/extension/package-lock.json
       - name: Install dependencies
         run: npm ci
+      - name: Lint
+        run: npm run lint
       - name: Unit tests
         run: npm test
       - name: Build extension

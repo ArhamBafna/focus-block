@@ -179,14 +179,19 @@ impl SessionManager {
                     .started_at
                     .checked_add_signed(Duration::seconds(session.planned_duration_sec as i64))
                     .unwrap_or(now);
-                session.end_at(focus_core::session::SessionEndReason::Completed, planned_end);
+                session.end_at(
+                    focus_core::session::SessionEndReason::Completed,
+                    planned_end,
+                );
                 mgr.store.save_session(&session)?;
                 mgr.clear_active_stop_pass();
             }
             Some(mut session) => {
                 // Prune any temporary allows that expired while the service was down.
                 let before = session.temporary_allows.len();
-                session.temporary_allows.retain(|allow| allow.expires_at > now);
+                session
+                    .temporary_allows
+                    .retain(|allow| allow.expires_at > now);
                 if session.temporary_allows.len() != before {
                     let _ = mgr.store.save_session(&session);
                 }
@@ -806,7 +811,10 @@ impl SessionManager {
         }
         if let Err(error) = self.app_enforcer.apply(&session.app_block_targets_snapshot) {
             let mut failed = session;
-            failed.end_at(focus_core::session::SessionEndReason::Stopped, self.now_utc());
+            failed.end_at(
+                focus_core::session::SessionEndReason::Stopped,
+                self.now_utc(),
+            );
             let _ = self.store.save_session(&failed);
             self.clear_active_stop_pass();
             return IpcResponse::Err {
@@ -873,7 +881,8 @@ impl SessionManager {
             if let Err(error) = self.persist_suppressions() {
                 match previous {
                     Some(prev) => {
-                        self.schedule_suppressed_until.insert(sched_id.clone(), prev);
+                        self.schedule_suppressed_until
+                            .insert(sched_id.clone(), prev);
                     }
                     None => {
                         self.schedule_suppressed_until.remove(sched_id);
@@ -995,7 +1004,9 @@ impl SessionManager {
                     return Ok(());
                 }
                 let Some(provided) = pass else {
-                    return Err("A valid stop challenge pass is required to end this session.".into());
+                    return Err(
+                        "A valid stop challenge pass is required to end this session.".into(),
+                    );
                 };
                 let valid = !minted.used
                     && provided.session_id == session.id
@@ -1003,7 +1014,9 @@ impl SessionManager {
                     && provided.token == minted.token
                     && minted.expires_at.is_none_or(|exp| now <= exp);
                 if !valid {
-                    return Err("A valid stop challenge pass is required to end this session.".into());
+                    return Err(
+                        "A valid stop challenge pass is required to end this session.".into(),
+                    );
                 }
                 Ok(())
             }
@@ -1182,10 +1195,10 @@ impl SessionManager {
         {
             return store_error(e);
         }
-        if let Err(e) = self.store.set_setting(
-            "stop_challenge_lockdown",
-            bool_str(stop_challenge_lockdown),
-        ) {
+        if let Err(e) = self
+            .store
+            .set_setting("stop_challenge_lockdown", bool_str(stop_challenge_lockdown))
+        {
             return store_error(e);
         }
         if let Err(e) = self
@@ -1204,7 +1217,9 @@ impl SessionManager {
             return;
         };
         let before = session.temporary_allows.len();
-        session.temporary_allows.retain(|allow| allow.expires_at > now);
+        session
+            .temporary_allows
+            .retain(|allow| allow.expires_at > now);
         if session.temporary_allows.len() != before {
             if let Err(error) = self.store.save_session(&session) {
                 error!("failed to persist pruned temporary allows: {error}");
@@ -1344,7 +1359,9 @@ impl SessionManager {
             expires_at,
         };
 
-        session.temporary_allows.retain(|allow| allow.expires_at > now);
+        session
+            .temporary_allows
+            .retain(|allow| allow.expires_at > now);
         session.temporary_allows.push(entry.clone());
         session.temp_allow_count = used_count + 1;
 
@@ -1372,7 +1389,9 @@ impl SessionManager {
 
         let now = self.now_utc();
         let before = session.temporary_allows.len();
-        session.temporary_allows.retain(|allow| allow.expires_at > now);
+        session
+            .temporary_allows
+            .retain(|allow| allow.expires_at > now);
         if session.temporary_allows.len() != before {
             if let Err(error) = self.store.save_session(&session) {
                 return store_error(error);
@@ -1609,10 +1628,7 @@ fn compute_temporary_allow_wait_sec(used_count: u32) -> u64 {
         .min(TEMP_ALLOW_WAIT_CEILING_SEC)
 }
 
-fn validate_temporary_allow_duration(
-    value: u32,
-    unit: TemporaryAllowUnit,
-) -> Result<u64, String> {
+fn validate_temporary_allow_duration(value: u32, unit: TemporaryAllowUnit) -> Result<u64, String> {
     if value < 1 {
         return Err("Choose a whole-number duration of at least 1.".into());
     }
@@ -1680,7 +1696,8 @@ pub fn schedule_overlaps_active_session(
     if session.planned_duration_sec == 0 {
         return true;
     }
-    let session_end_utc = session.started_at + Duration::seconds(session.planned_duration_sec as i64);
+    let session_end_utc =
+        session.started_at + Duration::seconds(session.planned_duration_sec as i64);
     let now_utc = now.with_timezone(&Utc);
     for offset in 0..8 {
         let candidate = *now + Duration::days(offset);
@@ -2149,8 +2166,14 @@ mod tests {
         ));
 
         let (blocklist, whitelist) = domain_lists(&mut manager);
-        assert!(blocklist.is_empty(), "blocklist should be empty: {blocklist:?}");
-        assert!(whitelist.is_empty(), "whitelist should be empty: {whitelist:?}");
+        assert!(
+            blocklist.is_empty(),
+            "blocklist should be empty: {blocklist:?}"
+        );
+        assert!(
+            whitelist.is_empty(),
+            "whitelist should be empty: {whitelist:?}"
+        );
 
         // A duplicate add after removal is still a single row, not an error.
         let again = match manager.handle_request(IpcRequest::AddBlocklist {
@@ -2162,7 +2185,10 @@ mod tests {
             } => id,
             other => panic!("re-add failed: {other:?}"),
         };
-        assert_ne!(again, blocklist_id, "the removed row's id must not be reused");
+        assert_ne!(
+            again, blocklist_id,
+            "the removed row's id must not be reused"
+        );
         let (blocklist, _) = domain_lists(&mut manager);
         assert_eq!(blocklist, vec!["youtube.com".to_string()]);
     }
@@ -2226,7 +2252,10 @@ mod tests {
             IpcResponse::Ok { .. }
         ));
         let (blocklist, _) = domain_lists(&mut manager);
-        assert!(blocklist.is_empty(), "stale add must not resurrect removed domain");
+        assert!(
+            blocklist.is_empty(),
+            "stale add must not resurrect removed domain"
+        );
 
         // Newer add at base_ts + 4000 applies cleanly.
         assert!(matches!(
@@ -2657,7 +2686,9 @@ mod tests {
         match resp {
             IpcResponse::Err { message } => {
                 assert!(
-                    message.to_ascii_lowercase().contains("stop the session first"),
+                    message
+                        .to_ascii_lowercase()
+                        .contains("stop the session first"),
                     "{message}"
                 );
             }
@@ -2739,7 +2770,10 @@ mod tests {
 
         // 2. Tokenless stop of scheduled Lockdown session is refused; valid pass succeeds and suppresses until 17:00
         let tokenless = manager.handle_request(IpcRequest::StopSession { pass: None });
-        assert!(matches!(tokenless, IpcResponse::Err { .. }), "{tokenless:?}");
+        assert!(
+            matches!(tokenless, IpcResponse::Err { .. }),
+            "{tokenless:?}"
+        );
         assert!(manager.active_session.is_some());
 
         let pass = active_pass_for_test(&manager);
@@ -3154,7 +3188,9 @@ mod tests {
         match resp {
             IpcResponse::Err { message } => {
                 assert!(
-                    message.to_ascii_lowercase().contains("stop the session first"),
+                    message
+                        .to_ascii_lowercase()
+                        .contains("stop the session first"),
                     "{message}"
                 );
             }
@@ -3240,7 +3276,8 @@ mod tests {
         let (fake, _log) = FakeEnforcer::new(EnforcementMode::KernelEvents);
         let mut manager = SessionManager::with_enforcement(store, Box::new(fake)).expect("manager");
 
-        let (_started, pass) = start_with_pass(&mut manager, focus_core::SessionMode::Blocklist, 25);
+        let (_started, pass) =
+            start_with_pass(&mut manager, focus_core::SessionMode::Blocklist, 25);
         assert!(pass.is_none(), "focus default is off so no pass is needed");
 
         let ok = manager.handle_request(IpcRequest::StopSession { pass: None });
@@ -3267,7 +3304,9 @@ mod tests {
     fn mid_session_remove_app_target_update_schedule_and_delete_schedule_are_refused() {
         let db = TempDb::new();
         let store = db.open();
-        let app_id = store.add_app_block_target(&target()).expect("seed app target");
+        let app_id = store
+            .add_app_block_target(&target())
+            .expect("seed app target");
         let sched = Schedule {
             id: "sched-lock".into(),
             start_time: "09:00".into(),
@@ -3297,7 +3336,9 @@ mod tests {
             match manager.handle_request(req) {
                 IpcResponse::Err { message } => {
                     assert!(
-                        message.to_ascii_lowercase().contains("stop the session first"),
+                        message
+                            .to_ascii_lowercase()
+                            .contains("stop the session first"),
                         "expected stop-first refusal, got: {message}"
                     );
                 }
@@ -3345,10 +3386,9 @@ mod tests {
         match manager.handle_request(IpcRequest::CreateSchedule {
             schedule: always_on.clone(),
         }) {
-            IpcResponse::Err { message } => assert!(
-                message.contains("immediately active schedule"),
-                "{message}"
-            ),
+            IpcResponse::Err { message } => {
+                assert!(message.contains("immediately active schedule"), "{message}")
+            }
             other => panic!("expected refusal, got {other:?}"),
         }
         assert!(manager.store.list_schedules().unwrap().is_empty());
@@ -3560,7 +3600,8 @@ mod tests {
     }
 
     #[test]
-    fn temporary_allows_affect_policy_snapshot_persist_across_restart_and_clear_on_stop_or_expiry() {
+    fn temporary_allows_affect_policy_snapshot_persist_across_restart_and_clear_on_stop_or_expiry()
+    {
         let db = TempDb::new();
         let store = db.open();
         store.add_whitelist("mail.example").expect("seed whitelist");
@@ -3840,7 +3881,8 @@ mod tests {
         }
 
         // Focus mode default has stop_challenge_focus = false -> refused
-        let (_started, _pass) = start_with_pass(&mut manager, focus_core::SessionMode::Blocklist, 25);
+        let (_started, _pass) =
+            start_with_pass(&mut manager, focus_core::SessionMode::Blocklist, 25);
         match manager.handle_request(IpcRequest::MintStopChallenge) {
             IpcResponse::Err { message } => {
                 assert_eq!(message, "No stop challenge is required for this session.");
@@ -3877,9 +3919,8 @@ mod tests {
         let store = db.open();
         let (fake, _log) = FakeEnforcer::new(EnforcementMode::KernelEvents);
         let (now_cell, clock) = fake_clock(Utc::now());
-        let mut manager =
-            SessionManager::with_enforcement_and_clock(store, Box::new(fake), clock)
-                .expect("manager");
+        let mut manager = SessionManager::with_enforcement_and_clock(store, Box::new(fake), clock)
+            .expect("manager");
 
         let (started, _pass) = start_with_pass(&mut manager, focus_core::SessionMode::Lockdown, 25);
         let first = mint_stop_challenge(&mut manager);
@@ -3900,9 +3941,8 @@ mod tests {
         let store = db.open();
         let (fake, _log) = FakeEnforcer::new(EnforcementMode::KernelEvents);
         let (now_cell, clock) = fake_clock(Utc::now());
-        let mut manager =
-            SessionManager::with_enforcement_and_clock(store, Box::new(fake), clock)
-                .expect("manager");
+        let mut manager = SessionManager::with_enforcement_and_clock(store, Box::new(fake), clock)
+            .expect("manager");
 
         // 1. Countdown: rejects before expiry, leaves challenge pending, accepts after 30s
         let (s1, _p1) = start_with_pass(&mut manager, focus_core::SessionMode::Lockdown, 60);
@@ -4190,12 +4230,9 @@ mod tests {
         let store = db.open();
         let (fake, _log) = FakeEnforcer::new(EnforcementMode::KernelEvents);
         let (now_cell, clock) = fake_clock(Utc::now());
-        let mut manager = SessionManager::with_enforcement_and_clock(
-            store,
-            Box::new(fake),
-            clock.clone(),
-        )
-        .expect("manager");
+        let mut manager =
+            SessionManager::with_enforcement_and_clock(store, Box::new(fake), clock.clone())
+                .expect("manager");
 
         let (_s1, p1) = start_with_pass(&mut manager, focus_core::SessionMode::Lockdown, 30);
         mint_stop_challenge_of_type(&mut manager, StopChallengeType::Typing);
@@ -4262,7 +4299,10 @@ mod tests {
             days_of_week: vec![dow],
             ends_on: None,
         };
-        manager2.store.create_schedule(&sched).expect("seed schedule");
+        manager2
+            .store
+            .create_schedule(&sched)
+            .expect("seed schedule");
         manager2
             .evaluate_schedules_at(&now_local, &now_cell.lock().unwrap())
             .expect("evaluate schedules");
@@ -4344,12 +4384,8 @@ mod tests {
         let store = db.open();
         let (fake, _log) = FakeEnforcer::new(EnforcementMode::KernelEvents);
         let (now_cell, clock) = fake_clock(Utc::now());
-        let mut manager = SessionManager::with_enforcement_and_clock(
-            store,
-            Box::new(fake),
-            clock,
-        )
-        .expect("manager");
+        let mut manager = SessionManager::with_enforcement_and_clock(store, Box::new(fake), clock)
+            .expect("manager");
 
         let sched = Schedule {
             id: "sched-supp".into(),

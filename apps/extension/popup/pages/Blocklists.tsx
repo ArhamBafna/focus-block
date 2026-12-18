@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { ipc, DomainEntry } from "../lib/ipc";
+import { ipc, DomainEntry, errorMessage } from "../lib/ipc";
 import { Trash, Plus } from "@phosphor-icons/react";
 import { ListEmpty, ListLoadError, ListLoading, useLoadState } from "../components/LoadState";
 
@@ -36,8 +36,8 @@ export default function Blocklists() {
       await ipc.addBlocklist(newDomain);
       setNewDomain("");
       void loadBlocklist();
-    } catch (e: any) {
-      setError(e?.message || String(e));
+    } catch (e) {
+      setError(errorMessage(e));
     }
   };
 
@@ -172,8 +172,8 @@ export default function Blocklists() {
                     try {
                       await ipc.removeBlocklist(d.id);
                       void loadBlocklist();
-                    } catch (e: any) {
-                      setError(e?.message || String(e));
+                    } catch (e) {
+                      setError(errorMessage(e));
                     }
                   }}
                   style={{

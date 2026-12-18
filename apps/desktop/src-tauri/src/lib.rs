@@ -337,7 +337,8 @@ if ($pkg -and $pkg.InstallLocation) {{
         }
     };
 
-    let output = run_command_with_timeout(powershell_command(&script), ICON_EXTRACT_TIMEOUT).ok()?;
+    let output =
+        run_command_with_timeout(powershell_command(&script), ICON_EXTRACT_TIMEOUT).ok()?;
 
     if output.status.success() {
         let b64 = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -540,8 +541,8 @@ fn extract_manifest_path_from_reg_output(stdout: &str) -> Option<String> {
 }
 
 fn validate_manifest_content(text: &str) -> Result<String, String> {
-    let value: serde_json::Value = serde_json::from_str(text)
-        .map_err(|e| format!("Manifest is not valid JSON: {e}"))?;
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("Manifest is not valid JSON: {e}"))?;
     let name = value
         .get("name")
         .and_then(|v| v.as_str())
@@ -705,7 +706,10 @@ fn find_native_host_binary() -> Result<PathBuf, String> {
             if is_valid_executable(&next_to_exe) {
                 return Ok(next_to_exe);
             }
-            let candidate1 = parent.join("target").join("debug").join("focus-native-host.exe");
+            let candidate1 = parent
+                .join("target")
+                .join("debug")
+                .join("focus-native-host.exe");
             if is_valid_executable(&candidate1) {
                 return Ok(candidate1);
             }
@@ -716,11 +720,17 @@ fn find_native_host_binary() -> Result<PathBuf, String> {
     if let Ok(cwd) = std::env::current_dir() {
         let mut cur = Some(cwd.as_path());
         while let Some(dir) = cur {
-            let debug_candidate = dir.join("target").join("debug").join("focus-native-host.exe");
+            let debug_candidate = dir
+                .join("target")
+                .join("debug")
+                .join("focus-native-host.exe");
             if is_valid_executable(&debug_candidate) {
                 return Ok(debug_candidate);
             }
-            let rel_candidate = dir.join("target").join("release").join("focus-native-host.exe");
+            let rel_candidate = dir
+                .join("target")
+                .join("release")
+                .join("focus-native-host.exe");
             if is_valid_executable(&rel_candidate) {
                 return Ok(rel_candidate);
             }
@@ -757,7 +767,10 @@ fn find_native_host_binary() -> Result<PathBuf, String> {
                 if let Ok(cwd) = std::env::current_dir() {
                     let mut cur = Some(cwd.as_path());
                     while let Some(dir) = cur {
-                        let debug_candidate = dir.join("target").join("debug").join("focus-native-host.exe");
+                        let debug_candidate = dir
+                            .join("target")
+                            .join("debug")
+                            .join("focus-native-host.exe");
                         if is_valid_executable(&debug_candidate) {
                             return Ok(debug_candidate);
                         }
@@ -808,10 +821,16 @@ fn repair_bridge_internal() -> Result<ExtensionBridgeStatus, String> {
 
     let manifest_str = serde_json::to_string_pretty(&manifest_json)
         .map_err(|e| format!("Could not serialize manifest: {e}"))?;
-    std::fs::write(&manifest_path, manifest_str)
-        .map_err(|e| format!("Could not write manifest to {}: {e}", manifest_path.display()))?;
+    std::fs::write(&manifest_path, manifest_str).map_err(|e| {
+        format!(
+            "Could not write manifest to {}: {e}",
+            manifest_path.display()
+        )
+    })?;
 
-    let manifest_path_str = manifest_path.to_str().ok_or("Invalid manifest path characters")?;
+    let manifest_path_str = manifest_path
+        .to_str()
+        .ok_or("Invalid manifest path characters")?;
     let mut reg_cmd = std::process::Command::new("reg");
     reg_cmd.args([
         "add",
@@ -953,9 +972,7 @@ mod tests {
 
     #[test]
     fn icon_cache_separates_saved_icons_from_remembered_failures() {
-        use super::{
-            get_cached_icon, icon_miss_is_fresh, save_cached_icon, save_icon_miss,
-        };
+        use super::{get_cached_icon, icon_miss_is_fresh, save_cached_icon, save_icon_miss};
 
         let dir = std::env::temp_dir().join(format!(
             "focusblock-icon-cache-{}-{}",
@@ -1032,7 +1049,9 @@ mod tests {
         assert_eq!(target_cache_key(&package), target_cache_key(&package));
 
         for candidate in [key, target_cache_key(&package)] {
-            let stem = candidate.strip_suffix(".b64").expect("cache key ends in .b64");
+            let stem = candidate
+                .strip_suffix(".b64")
+                .expect("cache key ends in .b64");
             assert!(
                 !stem.chars().any(|c| matches!(c, '/' | '\\' | ':' | '.')),
                 "{stem}"
@@ -1097,7 +1116,10 @@ mod tests {
         );
 
         assert_eq!(extract_manifest_path_from_reg_output(""), None);
-        assert_eq!(extract_manifest_path_from_reg_output("ERROR: Key not found"), None);
+        assert_eq!(
+            extract_manifest_path_from_reg_output("ERROR: Key not found"),
+            None
+        );
     }
 
     #[test]
@@ -1163,8 +1185,9 @@ mod tests {
             "timed-out child process must be terminated"
         );
 
-        let runner_err = run_command_with_timeout(sleeping_shell_command(), Duration::from_millis(200))
-            .expect_err("run_command_with_timeout must fail on hanging child");
+        let runner_err =
+            run_command_with_timeout(sleeping_shell_command(), Duration::from_millis(200))
+                .expect_err("run_command_with_timeout must fail on hanging child");
         assert!(matches!(runner_err, BoundedCommandError::TimedOut(_)));
     }
 

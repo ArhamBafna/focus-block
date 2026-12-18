@@ -2547,7 +2547,8 @@ export async function refreshNativePolicy(): Promise<void> {
 export function ensureSyncAlarm(): void {
   if (typeof chrome === "undefined" || !chrome.alarms?.get) return;
   chrome.alarms.get(ALARM_NATIVE_SYNC, (alarm) => {
-    const _err = chrome.runtime.lastError;
+    // Touch lastError so Chrome treats a missing alarm as handled, not unchecked.
+    void chrome.runtime.lastError;
     if (!alarm) {
       chrome.alarms.create(ALARM_NATIVE_SYNC, { periodInMinutes: 1 });
     }

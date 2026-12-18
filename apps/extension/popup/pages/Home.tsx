@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ipc,
   isMirrorSession,
@@ -210,10 +210,10 @@ export default function Home() {
   // The mount effect runs once, so its closures read the latest status
   // through a ref instead of the render-scoped state variable.
   const statusRef = useRef<ServiceStatus | null>(null);
-  const recordStatus = (next: ServiceStatus | null) => {
+  const recordStatus = useCallback((next: ServiceStatus | null) => {
     statusRef.current = next;
     setStatus(next);
-  };
+  }, []);
   const [phase, setPhase] = useState<HomePhase>("loading");
   const [degraded, setDegraded] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -225,7 +225,7 @@ export default function Home() {
   // message to the service worker.
   const [, setTick] = useState(0);
 
-  const fetchStatus = async () => {
+  const fetchStatus = useCallback(async () => {
     const envelope = await ipc.getStatusSafe();
     if (envelope.ok) {
       recordStatus(envelope.data);
@@ -247,7 +247,7 @@ export default function Home() {
     console.error("[FocusBlocker popup]", envelope.message);
     if (!statusRef.current) setPhase("unreachable");
     else setDegraded(true);
-  };
+  }, [recordStatus]);
 
   useEffect(() => {
     void fetchStatus();
@@ -272,8 +272,7 @@ export default function Home() {
       clearInterval(displayClock);
       chrome.storage.onChanged.removeListener(onStorageChanged);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [fetchStatus]);
 
   const handleStartSession = async (mode: "blocklist" | "lockdown") => {
     const minutes = Number.parseInt(durationInput, 10);

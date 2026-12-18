@@ -389,17 +389,15 @@ mod windows {
         ready_tx: std::sync::mpsc::Sender<Result<(), String>>,
     ) -> Result<(), String> {
         unsafe {
-            let _com_guard = match ComApartment::from_init_hresult(CoInitializeEx(
-                None,
-                COINIT_MULTITHREADED,
-            )) {
-                Ok(guard) => guard,
-                Err(hr) => {
-                    let err = format!("CoInitializeEx failed: {:?}", hr);
-                    let _ = ready_tx.send(Err(err.clone()));
-                    return Err(err);
-                }
-            };
+            let _com_guard =
+                match ComApartment::from_init_hresult(CoInitializeEx(None, COINIT_MULTITHREADED)) {
+                    Ok(guard) => guard,
+                    Err(hr) => {
+                        let err = format!("CoInitializeEx failed: {:?}", hr);
+                        let _ = ready_tx.send(Err(err.clone()));
+                        return Err(err);
+                    }
+                };
 
             if stop_flag.load(Ordering::Relaxed) {
                 return Ok(());
@@ -666,12 +664,9 @@ mod windows {
             let (init_tx, init_rx) = std::sync::mpsc::channel();
 
             let handle = thread::spawn(move || {
-                if let Err(e) = spawner(
-                    matchers_clone,
-                    stop_flag_clone,
-                    last_blocked_clone,
-                    init_tx,
-                ) {
+                if let Err(e) =
+                    spawner(matchers_clone, stop_flag_clone, last_blocked_clone, init_tx)
+                {
                     warn!("Kernel process watcher exited with error: {e}");
                 }
             });
@@ -812,7 +807,11 @@ mod windows {
             if let Some(stop) = self.watcher_stop.as_ref() {
                 stop.store(true, Ordering::Relaxed);
             }
-            if self.watcher_handle.as_ref().is_some_and(|h| h.is_finished()) {
+            if self
+                .watcher_handle
+                .as_ref()
+                .is_some_and(|h| h.is_finished())
+            {
                 if let Some(handle) = self.watcher_handle.take() {
                     let _ = handle.join();
                 }
@@ -1151,26 +1150,22 @@ mod windows {
             // must not drop an unowned reference.
             std::thread::spawn(|| unsafe {
                 {
-                    let g1 = ComApartment::from_init_hresult(CoInitializeEx(
-                        None,
-                        COINIT_MULTITHREADED,
-                    ))
-                    .expect("first CoInitializeEx should succeed");
+                    let g1 =
+                        ComApartment::from_init_hresult(CoInitializeEx(None, COINIT_MULTITHREADED))
+                            .expect("first CoInitializeEx should succeed");
                     assert!(g1.is_some());
 
-                    let g2 = ComApartment::from_init_hresult(CoInitializeEx(
-                        None,
-                        COINIT_MULTITHREADED,
-                    ))
-                    .expect("second CoInitializeEx (S_FALSE) should succeed");
+                    let g2 =
+                        ComApartment::from_init_hresult(CoInitializeEx(None, COINIT_MULTITHREADED))
+                            .expect("second CoInitializeEx (S_FALSE) should succeed");
                     assert!(g2.is_some());
                 }
 
                 // Both MTA guards dropped -> apartment is uninitialized again, so STA succeeds.
                 let sta_hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
                 assert_eq!(sta_hr, S_OK);
-                let _sta_guard = ComApartment::from_init_hresult(sta_hr)
-                    .expect("STA guard should be acquired");
+                let _sta_guard =
+                    ComApartment::from_init_hresult(sta_hr).expect("STA guard should be acquired");
 
                 // Calling MTA on an STA thread returns RPC_E_CHANGED_MODE -> Ok(None), no CoUninitialize.
                 let changed_guard =
@@ -1252,10 +1247,7 @@ mod windows {
             assert_eq!(enforcer.resubscribe_attempts, 1);
 
             // Before WATCHER_INIT_TIMEOUT, tick remains non-blocking and keeps waiting.
-            assert_eq!(
-                enforcer.tick_at(t0 + Duration::from_millis(500)),
-                Ok(())
-            );
+            assert_eq!(enforcer.tick_at(t0 + Duration::from_millis(500)), Ok(()));
             assert!(enforcer.pending_init.is_some());
 
             // At WATCHER_INIT_TIMEOUT, pending init times out, signals stop, and stays in fallback.
@@ -1344,10 +1336,7 @@ mod windows {
                 .expect("apply should record subscription_started_at");
 
             // One tick before 2 * FALLBACK_POLL_INTERVAL must NOT refund.
-            assert_eq!(
-                steady_enforcer.tick_at(t0 + FALLBACK_POLL_INTERVAL),
-                Ok(())
-            );
+            assert_eq!(steady_enforcer.tick_at(t0 + FALLBACK_POLL_INTERVAL), Ok(()));
             assert_eq!(steady_enforcer.resubscribe_attempts, 2);
 
             // At 2 * FALLBACK_POLL_INTERVAL, refund exactly 1 attempt.
@@ -1356,10 +1345,7 @@ mod windows {
             assert_eq!(steady_enforcer.resubscribe_attempts, 1);
 
             // Another single FALLBACK_POLL_INTERVAL is not enough for the second refund.
-            assert_eq!(
-                steady_enforcer.tick_at(t1 + FALLBACK_POLL_INTERVAL),
-                Ok(())
-            );
+            assert_eq!(steady_enforcer.tick_at(t1 + FALLBACK_POLL_INTERVAL), Ok(()));
             assert_eq!(steady_enforcer.resubscribe_attempts, 1);
 
             // After a second full 2 * FALLBACK_POLL_INTERVAL, refund to 0.

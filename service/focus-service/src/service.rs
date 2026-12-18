@@ -584,9 +584,7 @@ mod tests {
                 .expect("tick signal dropped");
 
             let started = Instant::now();
-            let finished = actor
-                .shutdown_with_budget(Duration::from_millis(120))
-                .await;
+            let finished = actor.shutdown_with_budget(Duration::from_millis(120)).await;
             let elapsed = started.elapsed();
 
             assert!(!finished, "blocked actor must hit shutdown budget");

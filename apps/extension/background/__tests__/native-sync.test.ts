@@ -22,6 +22,18 @@ import type {
 let mock: ChromeMockHandles;
 let sw: typeof import("../service-worker");
 
+/** The slice of the chrome.runtime API these tests swap out. */
+interface ChromeLikeRuntime {
+  runtime: {
+    sendNativeMessage: (
+      host: string,
+      message: unknown,
+      callback: (response: unknown) => void
+    ) => void;
+    lastError?: { message: string };
+  };
+}
+
 const ALARM_SESSION_EXPIRY = "focus_session_expiry";
 
 beforeEach(async () => {
@@ -286,7 +298,7 @@ describe("desktop policy mirror", () => {
   it("keeps blocking when the native host reports an error instead of a policy", async () => {
     await sw.syncNativePolicy(activeDesktopPolicy());
 
-    const chromeLike = (globalThis as unknown as { chrome: any }).chrome;
+    const chromeLike = (globalThis as unknown as { chrome: ChromeLikeRuntime }).chrome;
     chromeLike.runtime.sendNativeMessage = (
       _host: string,
       _message: unknown,
@@ -304,7 +316,7 @@ describe("desktop policy mirror", () => {
   it("keeps blocking when the native port itself fails", async () => {
     await sw.syncNativePolicy(activeDesktopPolicy());
 
-    const chromeLike = (globalThis as unknown as { chrome: any }).chrome;
+    const chromeLike = (globalThis as unknown as { chrome: ChromeLikeRuntime }).chrome;
     chromeLike.runtime.sendNativeMessage = (
       _host: string,
       _message: unknown,
@@ -359,7 +371,7 @@ describe("desktop policy mirror", () => {
       planned_duration_sec: 600,
     });
 
-    const chromeLike = (globalThis as unknown as { chrome: any }).chrome;
+    const chromeLike = (globalThis as unknown as { chrome: ChromeLikeRuntime }).chrome;
     chromeLike.runtime.sendNativeMessage = (
       _host: string,
       _message: unknown,
@@ -386,7 +398,7 @@ describe("desktop policy mirror", () => {
       planned_duration_sec: 600,
     });
 
-    const chromeLike = (globalThis as unknown as { chrome: any }).chrome;
+    const chromeLike = (globalThis as unknown as { chrome: ChromeLikeRuntime }).chrome;
     chromeLike.runtime.sendNativeMessage = (
       _host: string,
       _message: unknown,
@@ -448,7 +460,7 @@ describe("desktop policy mirror", () => {
     });
     rawSet("mirror_unverified_since", unverifiedStart);
 
-    const chromeLike = (globalThis as unknown as { chrome: any }).chrome;
+    const chromeLike = (globalThis as unknown as { chrome: ChromeLikeRuntime }).chrome;
     chromeLike.runtime.sendNativeMessage = (
       _host: string,
       _message: unknown,
@@ -481,7 +493,7 @@ describe("desktop policy mirror", () => {
     // service, not a resume.
     rawSet("mirror_unverified_since", Date.now() - 60 * 60 * 1000);
 
-    const chromeLike = (globalThis as unknown as { chrome: any }).chrome;
+    const chromeLike = (globalThis as unknown as { chrome: ChromeLikeRuntime }).chrome;
     chromeLike.runtime.sendNativeMessage = (
       _host: string,
       _message: unknown,
@@ -509,7 +521,7 @@ describe("desktop policy mirror", () => {
     await sw.syncNativePolicy(endingLater);
     expect(rulesMention("news.com")).toBe(true);
 
-    const chromeLike = (globalThis as unknown as { chrome: any }).chrome;
+    const chromeLike = (globalThis as unknown as { chrome: ChromeLikeRuntime }).chrome;
     chromeLike.runtime.sendNativeMessage = (
       _host: string,
       _message: unknown,
@@ -535,7 +547,7 @@ describe("desktop policy mirror", () => {
       planned_duration_sec: 600,
     });
 
-    const chromeLike = (globalThis as unknown as { chrome: any }).chrome;
+    const chromeLike = (globalThis as unknown as { chrome: ChromeLikeRuntime }).chrome;
     chromeLike.runtime.sendNativeMessage = (
       _host: string,
       _message: unknown,
@@ -563,7 +575,7 @@ describe("desktop policy mirror", () => {
 
   it("recovers safely when sendNativeMessage hangs and times out", async () => {
     vi.useFakeTimers();
-    const chromeLike = (globalThis as unknown as { chrome: any }).chrome;
+    const chromeLike = (globalThis as unknown as { chrome: ChromeLikeRuntime }).chrome;
     // Simulate a hung native host that never calls the callback
     chromeLike.runtime.sendNativeMessage = vi.fn();
 

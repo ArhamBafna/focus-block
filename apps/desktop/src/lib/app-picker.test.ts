@@ -10,7 +10,7 @@ describe("app-picker", () => {
   });
 
   it("returns empty array in non-tauri environment", async () => {
-    delete (globalThis as any).window;
+    delete (globalThis as { window?: unknown }).window;
     const { listInstalledApps } = await import("./app-picker");
     const apps = await listInstalledApps();
     expect(apps).toEqual([]);
@@ -18,7 +18,7 @@ describe("app-picker", () => {
   });
 
   it("invokes list_installed_apps in tauri environment", async () => {
-    (globalThis as any).window = { __TAURI_INTERNALS__: {} };
+    (globalThis as { window?: unknown }).window = { __TAURI_INTERNALS__: {} };
     const mockApps = [
       {
         displayName: "Google Chrome",
@@ -37,7 +37,7 @@ describe("app-picker", () => {
   });
 
   it("resolves null for getAppIcon in non-tauri environment", async () => {
-    delete (globalThis as any).window;
+    delete (globalThis as { window?: unknown }).window;
     const { getAppIcon } = await import("./app-picker");
     const icon = await getAppIcon({ kind: "executable", path: "C:\\test.exe" });
     expect(icon).toBeNull();
@@ -45,7 +45,7 @@ describe("app-picker", () => {
   });
 
   it("invokes get_app_icon in tauri environment", async () => {
-    (globalThis as any).window = { __TAURI_INTERNALS__: {} };
+    (globalThis as { window?: unknown }).window = { __TAURI_INTERNALS__: {} };
     const target = { kind: "executable" as const, path: "C:\\test.exe" };
     invokeMock.mockResolvedValueOnce("data:image/png;base64,sampleicon");
 

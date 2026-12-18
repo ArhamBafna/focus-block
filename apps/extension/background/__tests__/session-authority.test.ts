@@ -42,10 +42,6 @@ function rawGet<T>(key: string): T | undefined {
   return mock.data.get(key) as T | undefined;
 }
 
-function rawSet(key: string, value: unknown): void {
-  mock.data.set(key, value);
-}
-
 async function grantTemporaryAllow(
   domain: string,
   reason: string,

@@ -221,7 +221,7 @@ describe("getSettings fallback handling", () => {
       stop_challenge: "countdown",
       challenge_countdown_duration: 60,
       challenge_countdown_breathing: true,
-    } as any);
+    });
 
     const settings = await ipc.getSettings();
     expect(settings.stop_challenge).toBe("countdown");
@@ -236,7 +236,7 @@ describe("getSettings fallback handling", () => {
       stop_challenge_focus: true,
       challenge_countdown_duration: 30,
       challenge_countdown_breathing: false,
-    } as any);
+    });
 
     const settings = await ipc.getSettings();
     expect(settings.stop_challenge_lockdown).toBe(false);

@@ -173,12 +173,44 @@ export interface ExtensionBridgeStatus {
   message: string;
 }
 
-const isTauri = typeof window !== "undefined" && (
-  (window as any).__TAURI_INTERNALS__ !== undefined || 
-  (window as any).__TAURI_IPC__ !== undefined
-);
+/** True when the app runs inside a Tauri webview (vs. a plain browser tab). */
+export function isTauriRuntime(): boolean {
+  if (typeof window === "undefined") return false;
+  const w = window as unknown as {
+    __TAURI_INTERNALS__?: unknown;
+    __TAURI_IPC__?: unknown;
+  };
+  return w.__TAURI_INTERNALS__ !== undefined || w.__TAURI_IPC__ !== undefined;
+}
 
-function handleMockRequest<T>(cmd: string, data?: any): T {
+const isTauri = isTauriRuntime();
+
+/**
+ * Payload shape the mock IPC layer accepts. Every command supplies only the
+ * fields it needs, so each one is optional; handlers that require a field read
+ * it with a non-null assertion because the real caller always sends it.
+ */
+interface MockRequestData {
+  id?: number | string;
+  domain?: string;
+  target?: AppBlockTarget;
+  name?: string;
+  mode?: SessionMode;
+  duration_minutes?: number;
+  blocklist?: string[];
+  whitelist?: string[];
+  preset_id?: string | null;
+  pass?: ChallengePass;
+  proof?: ChallengeProof;
+  limit?: number;
+  os_allowlist_enabled?: boolean;
+  stop_challenge_lockdown?: boolean;
+  stop_challenge_focus?: boolean;
+  schedule?: Schedule;
+}
+
+function handleMockRequest<T>(cmd: string, data?: MockRequestData): T {
+  const payload = data ?? {};
   const getStorage = <V>(key: string, defaultValue: V): V => {
     const val = localStorage.getItem(`mock_${key}`);
     return val ? JSON.parse(val) : defaultValue;
@@ -233,7 +265,7 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
 
     case "AddBlocklist": {
       const list = getStorage<DomainEntry[]>("blocklist", []);
-      const newDomain = data.domain;
+      const newDomain = payload.domain!;
       const id = Date.now();
       if (!list.some(d => d.domain === newDomain)) {
         list.push({ id, domain: newDomain });
@@ -244,7 +276,7 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
 
     case "RemoveBlocklist": {
       let list = getStorage<DomainEntry[]>("blocklist", []);
-      list = list.filter(d => d.id !== data.id);
+      list = list.filter(d => d.id !== payload.id);
       setStorage("blocklist", list);
       return null as unknown as T;
     }
@@ -253,7 +285,7 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
       // Browser mutations target the exact stored string: ids differ between
       // extension storage and the authoritative database.
       const list = getStorage<DomainEntry[]>("blocklist", []);
-      setStorage("blocklist", list.filter(d => d.domain !== data.domain));
+      setStorage("blocklist", list.filter(d => d.domain !== payload.domain));
       return null as unknown as T;
     }
 
@@ -264,14 +296,14 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
       const list = getStorage<AppBlockEntry[]>("app_block_targets", []);
       const id = Date.now();
       // Simple duplicate check could be done here, but ignoring for mock
-      list.push({ id, target: data.target });
+      list.push({ id, target: payload.target! });
       setStorage("app_block_targets", list);
       return id as unknown as T;
     }
 
     case "RemoveAppBlockTarget": {
       let list = getStorage<AppBlockEntry[]>("app_block_targets", []);
-      list = list.filter(t => t.id !== data.id);
+      list = list.filter(t => t.id !== payload.id);
       setStorage("app_block_targets", list);
       return null as unknown as T;
     }
@@ -281,7 +313,7 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
 
     case "AddWhitelist": {
       const list = getStorage<DomainEntry[]>("whitelist", []);
-      const newDomain = data.domain;
+      const newDomain = payload.domain!;
       const id = Date.now();
       if (!list.some(d => d.domain === newDomain)) {
         list.push({ id, domain: newDomain });
@@ -292,14 +324,14 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
 
     case "RemoveWhitelist": {
       let list = getStorage<DomainEntry[]>("whitelist", []);
-      list = list.filter(d => d.id !== data.id);
+      list = list.filter(d => d.id !== payload.id);
       setStorage("whitelist", list);
       return null as unknown as T;
     }
 
     case "RemoveWhitelistDomain": {
       const list = getStorage<DomainEntry[]>("whitelist", []);
-      setStorage("whitelist", list.filter(d => d.domain !== data.domain));
+      setStorage("whitelist", list.filter(d => d.domain !== payload.domain));
       return null as unknown as T;
     }
 
@@ -310,11 +342,11 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
       const presets = getStorage<Preset[]>("presets", []);
       const newPreset: Preset = {
         id: Math.random().toString(36).substr(2, 9),
-        name: data.name,
-        mode: data.mode,
-        duration_minutes: data.duration_minutes,
-        blocklist: data.blocklist,
-        whitelist: data.whitelist,
+        name: payload.name!,
+        mode: payload.mode!,
+        duration_minutes: payload.duration_minutes!,
+        blocklist: payload.blocklist!,
+        whitelist: payload.whitelist!,
       };
       presets.push(newPreset);
       setStorage("presets", presets);
@@ -323,7 +355,7 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
 
     case "DeletePreset": {
       let presets = getStorage<Preset[]>("presets", []);
-      presets = presets.filter(p => p.id !== data.id);
+      presets = presets.filter(p => p.id !== payload.id);
       setStorage("presets", presets);
       return null as unknown as T;
     }
@@ -337,11 +369,11 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
       const whitelist = getStorage<DomainEntry[]>("whitelist", []).map(d => d.domain);
       const newSession: Session = {
         id: Math.random().toString(36).substr(2, 9),
-        preset_id: data.preset_id || null,
-        mode: data.mode,
+        preset_id: payload.preset_id || null,
+        mode: payload.mode!,
         started_at: new Date().toISOString(),
         ended_at: null,
-        planned_duration_sec: data.duration_minutes * 60,
+        planned_duration_sec: payload.duration_minutes! * 60,
         status: "active",
         blocklist_snapshot: blocklist,
         whitelist_snapshot: whitelist,
@@ -354,7 +386,7 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
 
     case "StopSession": {
       const activeSession = getStorage<Session | null>("active_session", null);
-      const pass = data?.pass as ChallengePass | undefined;
+      const pass = payload?.pass as ChallengePass | undefined;
       if (!activeSession || activeSession.status !== "active") {
         if (pass) {
           throw new Error("No active session; stop challenge pass is invalid or already used.");
@@ -447,7 +479,7 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
         throw new Error("Stop challenge expired. Please try again.");
       }
 
-      const proof = data?.proof as ChallengeProof | undefined;
+      const proof = payload?.proof as ChallengeProof | undefined;
       if (!proof || typeof proof !== "object") {
         throw new Error("Challenge completion proof is required.");
       }
@@ -525,7 +557,7 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
 
     case "ListHistory": {
       const history = getStorage<Session[]>("history", []);
-      const limit = data?.limit || 50;
+      const limit = payload?.limit || 50;
       return history.slice(0, limit) as unknown as T;
     }
 
@@ -549,12 +581,12 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
       const activeSession = getStorage<Session | null>("active_session", null);
       if (activeSession && activeSession.status === "active") {
         const nextLockdown =
-          typeof data.stop_challenge_lockdown === "boolean"
-            ? data.stop_challenge_lockdown
+          typeof payload.stop_challenge_lockdown === "boolean"
+            ? payload.stop_challenge_lockdown
             : settings.stop_challenge_lockdown;
         const nextFocus =
-          typeof data.stop_challenge_focus === "boolean"
-            ? data.stop_challenge_focus
+          typeof payload.stop_challenge_focus === "boolean"
+            ? payload.stop_challenge_focus
             : settings.stop_challenge_focus;
         if (
           nextLockdown !== settings.stop_challenge_lockdown ||
@@ -565,12 +597,12 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
           );
         }
       }
-      settings.os_allowlist_enabled = data.os_allowlist_enabled;
-      if (typeof data.stop_challenge_lockdown === "boolean") {
-        settings.stop_challenge_lockdown = data.stop_challenge_lockdown;
+      settings.os_allowlist_enabled = payload.os_allowlist_enabled!;
+      if (typeof payload.stop_challenge_lockdown === "boolean") {
+        settings.stop_challenge_lockdown = payload.stop_challenge_lockdown;
       }
-      if (typeof data.stop_challenge_focus === "boolean") {
-        settings.stop_challenge_focus = data.stop_challenge_focus;
+      if (typeof payload.stop_challenge_focus === "boolean") {
+        settings.stop_challenge_focus = payload.stop_challenge_focus;
       }
       setStorage("settings", settings);
       return null as unknown as T;
@@ -581,7 +613,7 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
 
     case "CreateSchedule": {
       const schedules = getStorage<Schedule[]>("schedules", []);
-      const schedule = data.schedule as Schedule;
+      const schedule = payload.schedule as Schedule;
       schedules.push(schedule);
       setStorage("schedules", schedules);
       return null as unknown as T;
@@ -589,7 +621,7 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
 
     case "UpdateSchedule": {
       let schedules = getStorage<Schedule[]>("schedules", []);
-      const updated = data.schedule as Schedule;
+      const updated = payload.schedule as Schedule;
       schedules = schedules.map(s => s.id === updated.id ? updated : s);
       setStorage("schedules", schedules);
       return null as unknown as T;
@@ -597,10 +629,10 @@ function handleMockRequest<T>(cmd: string, data?: any): T {
 
     case "DeleteSchedule": {
       let schedules = getStorage<Schedule[]>("schedules", []);
-      schedules = schedules.filter(s => s.id !== data.id);
+      schedules = schedules.filter(s => s.id !== payload.id);
       setStorage("schedules", schedules);
       const activeSession = getStorage<Session | null>("active_session", null);
-      if (activeSession && activeSession.scheduled_schedule_id === data.id) {
+      if (activeSession && activeSession.scheduled_schedule_id === payload.id) {
         activeSession.status = "stopped";
         activeSession.ended_at = new Date().toISOString();
         setStorage("active_session", null);
@@ -659,18 +691,24 @@ export interface TaggedResponseData<T = unknown> {
 
 export type BridgeEnvelope<T> = { ok: true; data: T } | ({ ok: false } & BridgeFailure);
 
-function errorMessage(e: unknown): string {
+export function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+interface RawBridgeResponse {
+  status: "Ok" | "Err";
+  data?: unknown;
+  message?: unknown;
 }
 
 async function request<T>(
   cmd: string,
   expectedKind: ResponseDataKind,
-  data?: any
+  data?: unknown
 ): Promise<BridgeEnvelope<T>> {
   if (!isTauri) {
     try {
-      return { ok: true, data: handleMockRequest<T>(cmd, data) };
+      return { ok: true, data: handleMockRequest<T>(cmd, data as MockRequestData | undefined) };
     } catch (e) {
       return { ok: false, kind: "app", message: errorMessage(e) };
     }
@@ -678,9 +716,9 @@ async function request<T>(
 
   const req = data ? { cmd, data } : { cmd };
 
-  let raw: any;
+  let raw: RawBridgeResponse | undefined;
   try {
-    raw = await invoke<any>("ipc_request", { request: req });
+    raw = (await invoke<unknown>("ipc_request", { request: req })) as RawBridgeResponse;
   } catch (e) {
     // Rejection means the bridge/daemon itself failed, not the command.
     return { ok: false, kind: "unavailable", message: errorMessage(e) };
@@ -690,7 +728,7 @@ async function request<T>(
   // tagged `kind` + `value` so empty lists (domains/presets/sessions) never
   // collide or mis-decode.
   if (raw?.status === "Ok") {
-    const payload = raw.data;
+    const payload = raw.data as { kind?: unknown; value?: unknown } | undefined;
     if (
       !payload ||
       typeof payload !== "object" ||

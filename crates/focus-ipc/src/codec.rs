@@ -38,7 +38,8 @@ where
             ),
         ));
     }
-    let len = u32::try_from(buf.len()).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let len =
+        u32::try_from(buf.len()).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     writer.write_u32_le(len).await?;
     writer.write_all(&buf).await?;
     writer.flush().await?;
@@ -76,9 +77,8 @@ mod tests {
             .expect("write response");
 
         let mut resp_reader = &resp_wire[..];
-        let decoded_resp: IpcResponse = read_message(&mut resp_reader)
-            .await
-            .expect("read response");
+        let decoded_resp: IpcResponse =
+            read_message(&mut resp_reader).await.expect("read response");
         assert!(matches!(
             decoded_resp,
             IpcResponse::Ok {

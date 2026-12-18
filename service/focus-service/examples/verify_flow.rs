@@ -4,9 +4,7 @@
 //! and exercises a real end-to-end session + lock + policy transcript without touching
 //! the machine-wide database or terminating host applications.
 
-use focus_core::{
-    ChallengeProof, IpcRequest, IpcResponse, ResponseData, SessionMode,
-};
+use focus_core::{ChallengeProof, IpcRequest, IpcResponse, ResponseData, SessionMode};
 use focus_ipc::IpcClient;
 
 fn pipe_from_args() -> String {
@@ -79,7 +77,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .await?;
 
     // 4. Verify GetActivePolicy reflects active session + blocklist
-    let policy_data = send(&pipe, "GetActivePolicy(active)", IpcRequest::GetActivePolicy).await?;
+    let policy_data = send(
+        &pipe,
+        "GetActivePolicy(active)",
+        IpcRequest::GetActivePolicy,
+    )
+    .await?;
     match policy_data {
         ResponseData::Policy(snapshot) => {
             if !snapshot.active || !snapshot.blocklist.iter().any(|d| d == "reddit.com") {
@@ -109,7 +112,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .await?;
 
     // 6. Stop Focus session (no stop challenge required for Focus by default)
-    send(&pipe, "StopSession(Focus)", IpcRequest::StopSession { pass: None }).await?;
+    send(
+        &pipe,
+        "StopSession(Focus)",
+        IpcRequest::StopSession { pass: None },
+    )
+    .await?;
 
     // 7. Start Lockdown session -> tokenless stop must be refused
     send(
@@ -157,12 +165,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     send(
         &pipe,
         "StopSession(Lockdown, with pass)",
-        IpcRequest::StopSession { pass: Some(pass.into()) },
+        IpcRequest::StopSession {
+            pass: Some(pass.into()),
+        },
     )
     .await?;
 
     // 10. Confirm inactive policy
-    let final_policy = send(&pipe, "GetActivePolicy(stopped)", IpcRequest::GetActivePolicy).await?;
+    let final_policy = send(
+        &pipe,
+        "GetActivePolicy(stopped)",
+        IpcRequest::GetActivePolicy,
+    )
+    .await?;
     match final_policy {
         ResponseData::Policy(snapshot) => {
             if snapshot.active {

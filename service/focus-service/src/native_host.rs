@@ -27,11 +27,15 @@ mod windows_host {
     #[serde(tag = "type", rename_all = "kebab-case")]
     enum NativeRequest {
         GetActivePolicy,
-        ServiceRequest { request: IpcRequest },
+        ServiceRequest {
+            request: IpcRequest,
+        },
         /// Keep the process alive and stream policy changes. The extension asks
         /// for this over a long-lived port; `get-active-policy` stays available
         /// for one-shot calls and older clients.
-        SubscribePolicy { interval_ms: Option<u64> },
+        SubscribePolicy {
+            interval_ms: Option<u64>,
+        },
     }
 
     /// A pushed policy is wrapped so it can never be mistaken for a one-shot
@@ -178,7 +182,9 @@ mod windows_host {
             return false;
         };
         let normalized = normalize_origin(arg);
-        allowed_origins.iter().any(|allowed| allowed.as_ref() == normalized)
+        allowed_origins
+            .iter()
+            .any(|allowed| allowed.as_ref() == normalized)
     }
 
     fn validate_origin() -> Result<(), String> {
@@ -186,7 +192,9 @@ mod windows_host {
         if allowed.is_empty() {
             // Fail closed: if origin configuration is missing or cannot be read,
             // refuse native requests rather than opening an unvalidated bridge.
-            return Err("no allowed extension origins configured in manifest or environment".into());
+            return Err(
+                "no allowed extension origins configured in manifest or environment".into(),
+            );
         }
         // Chrome strictly passes the caller's origin as the very first command line argument (argv[1]).
         let first_arg = std::env::args().nth(1);
@@ -404,23 +412,25 @@ mod windows_host {
                 &allowed,
                 Some(" ABCDEFGHijklmnopABCDEFGHijklmnop/ ")
             ));
-            assert_eq!(
-                normalize_origin("abcdef/"),
-                "chrome-extension://abcdef/"
-            );
+            assert_eq!(normalize_origin("abcdef/"), "chrome-extension://abcdef/");
 
             // Rejects unknown extensions, non-origin arguments, and missing arguments
             assert!(!origin_argument_matches(
                 &allowed,
                 Some("chrome-extension://ponmlkjihgfedcbaponmlkjihgfedcba/")
             ));
-            assert!(!origin_argument_matches(&allowed, Some("--parent-window=0")));
+            assert!(!origin_argument_matches(
+                &allowed,
+                Some("--parent-window=0")
+            ));
             assert!(!origin_argument_matches(&allowed, None));
         }
 
         #[test]
         fn push_interval_is_clamped_to_a_sane_range() {
-            use super::{push_interval, DEFAULT_PUSH_INTERVAL, MAX_PUSH_INTERVAL, MIN_PUSH_INTERVAL};
+            use super::{
+                push_interval, DEFAULT_PUSH_INTERVAL, MAX_PUSH_INTERVAL, MIN_PUSH_INTERVAL,
+            };
             use std::time::Duration;
 
             assert_eq!(push_interval(None), DEFAULT_PUSH_INTERVAL);
@@ -435,13 +445,14 @@ mod windows_host {
         fn subscribe_request_parses_and_pushes_a_wrapped_policy() {
             use super::{pushed_policy, NativeRequest};
 
-            let request: NativeRequest = serde_json::from_str(
-                r#"{"type":"subscribe-policy","interval_ms":1000}"#,
-            )
-            .expect("subscribe request parses");
+            let request: NativeRequest =
+                serde_json::from_str(r#"{"type":"subscribe-policy","interval_ms":1000}"#)
+                    .expect("subscribe request parses");
             assert!(matches!(
                 request,
-                NativeRequest::SubscribePolicy { interval_ms: Some(1000) }
+                NativeRequest::SubscribePolicy {
+                    interval_ms: Some(1000)
+                }
             ));
 
             // The one-shot request keeps its original name, so an older
