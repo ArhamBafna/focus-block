@@ -1404,6 +1404,10 @@ impl AppEnforcer {
     pub fn clear_last_blocked_app(&mut self) {
         self.last_blocked = None;
     }
+
+    pub fn mode(&self) -> EnforcementMode {
+        EnforcementMode::Inactive
+    }
 }
 
 #[cfg(not(windows))]
@@ -1429,6 +1433,6 @@ impl Enforcement for AppEnforcer {
     }
 
     fn mode(&self) -> EnforcementMode {
-        EnforcementMode::Inactive
+        AppEnforcer::mode(self)
     }
 }
