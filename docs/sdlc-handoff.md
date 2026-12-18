@@ -44,6 +44,11 @@ Commit: `0c7a2ee`
 * **Rust-to-TypeScript IPC type generation:** Added `ts-rs` to [session.rs](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/crates/focus-core/src/session.rs) and [protocol.rs](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/crates/focus-core/src/protocol.rs) so `cargo test -p focus-core` generates [generated ipc.ts](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/packages/shared/src/generated/ipc.ts), consumed via [types.ts](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/packages/shared/src/types.ts) in desktop and extension IPC layers. Documented this in [AGENTS.md](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/AGENTS.md).
 * **WisprFlow UI token linter:** Added [lint-ui-tokens.ps1](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/scripts/lint-ui-tokens.ps1) (wired into [ci.yml](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/.github/workflows/ci.yml) and [test.ps1](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/scripts/test.ps1)) banning `#000000`, raw `#ffffff` outside `--color-white` in `App.css`, CSS gradients, and raw `⚠` / `●` Unicode symbols in `.tsx`/`.css` files.
 
+### F. Split `session_manager.rs` and `service-worker.ts` into Focused Modules
+* **Rust service session manager (`service/focus-service/src/session_manager/`):** Split `session_manager.rs` into `mod.rs`, `session_lifecycle.rs`, `challenges.rs`, `temp_allow.rs`, `schedules.rs`, `site_lists.rs`, and `tests.rs`, re-exporting the exact same public interface (`SessionManager`, `default_db_path`, `parse_time_hh_mm`, `schedule_is_active_at`, `schedule_overlaps_active_session`, `validate_schedule`) with zero behavior change.
+* **Extension background service worker (`apps/extension/background/`):** Split `service-worker.ts` into `storage.ts`, `rules.ts`, `challenges.ts`, `temp_allow.ts`, `schedules.ts`, `sync.ts`, and `session.ts`, keeping `service-worker.ts` as the entry point with all public exports, Chrome message handlers, storage listeners, and alarm handlers preserved identically.
+* **Verification:** `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `apps/extension` (`npm run lint`, `npx tsc --noEmit`, `npm test`, `npm run build`), `.\scripts\test.bat` (all 5 suites including Playwright E2E), and `.\scripts\verify.bat` all passed unchanged.
+
 ---
 
 ## 2. What Is Left To Do
@@ -57,14 +62,7 @@ Commit: `0c7a2ee`
 
 These items are intentionally deferred for a dedicated cleanup or experiment pass. Any agent picking them up should follow the exact scope and verification rules below:
 
-1. **Split the two "God files" (Zero-Behavior-Change Structural Refactor):**
-   * **Files:**
-     * [session_manager.rs](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/service/focus-service/src/session_manager.rs) (~4,082 lines) -> split into focused submodules (`session_lifecycle`, `challenges`, `temp_allow`, `schedules`, `site_lists`) under `service/focus-service/src/session_manager/`.
-     * [service-worker.ts](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/apps/extension/background/service-worker.ts) (~2,365 lines) -> split into focused modules (`rules`, `sync`, `schedules`, `challenges`, `temp_allow`) under `apps/extension/background/`.
-   * **Constraint:** This must be a 100% pure structural refactor with **zero behavior change**. Keep all public exports, IPC command semantics, Chrome message/alarm handlers, and edge-case behavior identical.
-   * **Verification:** `cargo test --workspace`, `apps/extension` `npm test`, `.\scripts\verify.bat`, and Playwright E2E (`tests/e2e`) must all pass unchanged.
-
-2. **Optional ablation test on the `graphify`-first rule:**
+1. **Optional ablation test on the `graphify`-first rule:**
    * **Goal:** Measure whether requiring `graphify query` before `Read`/`Grep`/`Glob` in `AGENTS.md` actually improves agent speed, token/tool efficiency, or answer accuracy.
    * **Method:** Pick 2 representative codebase tasks (for example: tracing a desktop UI button to its `focus-service` handler, and tracing a setting from UI to SQLite persistence). Run two fresh agent sessions per task — one with the `graphify`-first rule active, and one with it removed — and compare wall-clock duration, number of file reads/tool calls, and final answer accuracy.
    * **Decision rule:** Keep the `graphify`-first rule only if it measurably wins on speed, cost, or accuracy; otherwise simplify or remove it.
