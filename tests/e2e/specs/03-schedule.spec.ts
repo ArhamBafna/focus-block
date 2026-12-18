@@ -67,14 +67,20 @@ test.describe('Journey 3: Scheduled Focus Windows', () => {
     await expect(tab).toHaveURL(new RegExp(`chrome-extension://${extensionId}/blocked/index.html`));
     await expect(tab.locator('h1')).toHaveText('Site Blocked');
 
-    // 7. Return to Schedule page and delete the schedule
+    // 7. Return to Schedule page — deleting an active schedule is refused per ADR-0002
     await scheduleNav.click();
     const deleteBtn = popupPage.locator('button[aria-label^="Delete"]').first();
     await deleteBtn.click();
+    await expect(popupPage.getByText(/Cannot delete this schedule while its session is active/i)).toBeVisible();
 
-    // 8. Return to Focus page and verify session is released
+    // 8. Return to Focus page, stop the scheduled session, then delete the schedule
     await focusNav.click();
+    await popupPage.locator('button', { hasText: 'Stop Session' }).click();
     await expect(popupPage.locator('h1')).toContainText(/ready to focus/i);
+
+    await scheduleNav.click();
+    await popupPage.locator('button[aria-label^="Delete"]').first().click();
+    await expect(popupPage.getByText('Every day · Never ends')).toBeHidden();
 
     // 9. Verify web page is unblocked
     await tab.goto('http://example.com', { timeout: 10000 }).catch(() => {});
