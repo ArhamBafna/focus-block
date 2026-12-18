@@ -1,5 +1,5 @@
 use crate::app_enforcement::AppEnforcer;
-use crate::enforcement::Enforcement;
+use crate::enforcement::{Enforcement, NoopEnforcement};
 use chrono::{DateTime, Duration, Utc};
 use focus_core::{
     normalize_domain_or_wildcard, ActiveSessionView, AppBlockTargetList, AppSettings,
@@ -105,9 +105,22 @@ impl SessionManager {
         }
     }
 
-    pub fn new() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let store = FocusStore::open(default_db_path())?;
-        Self::with_enforcement(store, Box::new(AppEnforcer::default()))
+    pub fn open(
+        db_path: PathBuf,
+        no_app_enforce: bool,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        if let Some(parent) = db_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        let store = FocusStore::open(db_path)?;
+        let enforcer: Box<dyn Enforcement> = if no_app_enforce {
+            Box::new(NoopEnforcement)
+        } else {
+            Box::new(AppEnforcer::default())
+        };
+        Self::with_enforcement(store, enforcer)
     }
 
     /// Build a manager over a caller-supplied store and enforcement seam. The

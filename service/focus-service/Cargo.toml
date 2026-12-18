@@ -18,6 +18,11 @@ name = "focus-test-dummy"
 path = "examples/focus_test_dummy.rs"
 test = false
 
+[[example]]
+name = "verify_flow"
+path = "examples/verify_flow.rs"
+test = false
+
 [dependencies]
 focus-core = { workspace = true }
 focus-store = { workspace = true }

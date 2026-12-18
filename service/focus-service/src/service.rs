@@ -1,6 +1,8 @@
-use crate::session_manager::SessionManager;
+use crate::session_manager::{default_db_path, SessionManager};
+use focus_core::protocol::PIPE_NAME;
 use focus_core::{IpcRequest, IpcResponse};
 use focus_ipc::{IpcServer, RequestHandler};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -178,11 +180,22 @@ impl SessionActorHandle {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct ConsoleConfig {
+    pub db_path: Option<PathBuf>,
+    pub pipe_name: Option<String>,
+    pub no_app_enforce: bool,
+}
+
 pub fn run_console() {
+    run_console_with_config(ConsoleConfig::default());
+}
+
+pub fn run_console_with_config(config: ConsoleConfig) {
     info!("FocusBlock service starting in console mode");
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
     rt.block_on(async {
-        if let Err(error) = run_async(None).await {
+        if let Err(error) = run_async(None, config).await {
             error!("service error: {error}");
         }
     });
@@ -271,7 +284,7 @@ pub fn run_windows_service() {
         let result = tokio::runtime::Runtime::new()
             .map_err(|error| error.to_string())
             .and_then(|rt| {
-                rt.block_on(run_async(Some(stop_rx)))
+                rt.block_on(run_async(Some(stop_rx), ConsoleConfig::default()))
                     .map_err(|error| error.to_string())
             });
         let exit_code = match result {
@@ -370,8 +383,16 @@ fn configure_service_recovery() -> Result<(), String> {
     }
 }
 
-async fn run_async(stop_rx: Option<watch::Receiver<bool>>) -> ServiceResult<()> {
-    let (actor, join_handle) = SessionActorHandle::spawn(SessionManager::new).await?;
+async fn run_async(
+    stop_rx: Option<watch::Receiver<bool>>,
+    config: ConsoleConfig,
+) -> ServiceResult<()> {
+    let db_path = config.db_path.unwrap_or_else(default_db_path);
+    let no_app_enforce = config.no_app_enforce;
+    let pipe_name = config.pipe_name.unwrap_or_else(|| PIPE_NAME.to_string());
+
+    let (actor, join_handle) =
+        SessionActorHandle::spawn(move || SessionManager::open(db_path, no_app_enforce)).await?;
 
     let ipc_actor = actor.clone();
     let handler: RequestHandler = Arc::new(move |req| {
@@ -379,7 +400,7 @@ async fn run_async(stop_rx: Option<watch::Receiver<bool>>) -> ServiceResult<()> 
         Box::pin(async move { ipc_actor.handle_request(req).await })
     });
 
-    let ipc = IpcServer::new(handler);
+    let ipc = IpcServer::with_pipe_name(handler, pipe_name);
     let ipc_task = tokio::spawn(async move {
         if let Err(error) = ipc.run().await {
             error!("ipc server stopped: {error}");

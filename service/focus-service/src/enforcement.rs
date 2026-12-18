@@ -22,3 +22,32 @@ pub trait Enforcement: Send {
     /// caller can tell instant kernel-event blocking from the 2.5s sweep.
     fn mode(&self) -> EnforcementMode;
 }
+
+/// No-op enforcer for isolated practice/verification runs so tests never
+/// terminate real applications on the host machine.
+#[derive(Default)]
+pub struct NoopEnforcement;
+
+impl Enforcement for NoopEnforcement {
+    fn apply(&mut self, _targets: &[AppBlockTarget]) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn tick(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn clear(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn last_blocked_app(&self) -> Option<BlockedAppEvent> {
+        None
+    }
+
+    fn clear_last_blocked_app(&mut self) {}
+
+    fn mode(&self) -> EnforcementMode {
+        EnforcementMode::Inactive
+    }
+}

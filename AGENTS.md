@@ -20,6 +20,7 @@ All runnable scripts live in `scripts/`:
   - `-DesktopOnly` (or `-d`): Starts desktop app + service
   - `-ExtensionOnly` (or `-e`): Builds Chrome extension only
   - `-ServiceOnly` (or `-s`): Starts background service only
+- **Run Verification (Isolated Service)**: `.\scripts\verify.bat` (no Admin UAC; runs `focus-service` in practice mode against a temp DB & pipe). See `docs/verify-map.md` for feature entry points.
 - **Run Tests**: `.\scripts\test.bat`
   - Default: Runs all 4 test suites (Rust backend, Extension unit, Desktop UI, Extension E2E)
   - `-RustOnly` (or `-r`): Runs Rust backend tests only

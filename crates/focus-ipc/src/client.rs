@@ -17,7 +17,11 @@ mod imp {
 
     impl IpcClient {
         pub async fn request(req: IpcRequest) -> io::Result<IpcResponse> {
-            Self::with_timeout(req, DEFAULT_TIMEOUT).await
+            Self::request_on(PIPE_NAME, req).await
+        }
+
+        pub async fn request_on(pipe_name: &str, req: IpcRequest) -> io::Result<IpcResponse> {
+            Self::with_timeout_on(pipe_name, req, DEFAULT_TIMEOUT).await
         }
 
         pub async fn ping() -> bool {
@@ -31,16 +35,30 @@ mod imp {
         /// deadline; any stalled read or write is dropped by the outer guard,
         /// so a stuck service surfaces an error instead of hanging forever.
         pub async fn with_timeout(req: IpcRequest, timeout: Duration) -> io::Result<IpcResponse> {
+            Self::with_timeout_on(PIPE_NAME, req, timeout).await
+        }
+
+        pub async fn with_timeout_on(
+            pipe_name: &str,
+            req: IpcRequest,
+            timeout: Duration,
+        ) -> io::Result<IpcResponse> {
             let deadline = Instant::now() + timeout;
-            match tokio::time::timeout(timeout, Self::request_inner(req, deadline)).await {
+            match tokio::time::timeout(timeout, Self::request_inner(pipe_name, req, deadline))
+                .await
+            {
                 Ok(result) => result,
                 Err(_) => Err(timeout_error()),
             }
         }
 
-        async fn request_inner(req: IpcRequest, deadline: Instant) -> io::Result<IpcResponse> {
+        async fn request_inner(
+            pipe_name: &str,
+            req: IpcRequest,
+            deadline: Instant,
+        ) -> io::Result<IpcResponse> {
             let mut client = loop {
-                match ClientOptions::new().open(PIPE_NAME) {
+                match ClientOptions::new().open(pipe_name) {
                     Ok(c) => break c,
                     Err(e)
                         if e.kind() == io::ErrorKind::WouldBlock
@@ -80,12 +98,24 @@ mod imp {
             Err(unsupported())
         }
 
+        pub async fn request_on(_pipe_name: &str, _req: IpcRequest) -> io::Result<IpcResponse> {
+            Err(unsupported())
+        }
+
         pub async fn ping() -> bool {
             false
         }
 
         /// Same API shape as the Windows implementation; always unsupported.
         pub async fn with_timeout(_req: IpcRequest, _timeout: Duration) -> io::Result<IpcResponse> {
+            Err(unsupported())
+        }
+
+        pub async fn with_timeout_on(
+            _pipe_name: &str,
+            _req: IpcRequest,
+            _timeout: Duration,
+        ) -> io::Result<IpcResponse> {
             Err(unsupported())
         }
     }

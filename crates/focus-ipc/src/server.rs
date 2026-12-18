@@ -15,10 +15,11 @@ mod imp {
 
     struct PipeSecurity {
         sd: *mut std::ffi::c_void,
+        pipe_name: String,
     }
 
     impl PipeSecurity {
-        fn new() -> io::Result<Self> {
+        fn new(pipe_name: String) -> io::Result<Self> {
             // SDDL granting Generic Read/Write (GRGW) to Authenticated Users (AU) & Interactive Users (IU),
             // and Generic All (GA) to Local System (SY) & Built-in Administrators (BA).
             // Prevents unprivileged callers from modifying pipe security descriptors or ownership (WRITE_DAC/WRITE_OWNER).
@@ -38,7 +39,7 @@ mod imp {
                     return Err(io::Error::last_os_error());
                 }
             }
-            Ok(Self { sd })
+            Ok(Self { sd, pipe_name })
         }
 
         fn create_pipe(&self, first: bool) -> io::Result<NamedPipeServer> {
@@ -58,7 +59,7 @@ mod imp {
             }
             unsafe {
                 options.create_with_security_attributes_raw(
-                    PIPE_NAME,
+                    &self.pipe_name,
                     &mut sa as *mut _ as *mut std::ffi::c_void,
                 )
             }
@@ -80,17 +81,25 @@ mod imp {
 
     pub struct IpcServer {
         handler: RequestHandler,
+        pipe_name: String,
     }
 
     impl IpcServer {
         pub fn new(handler: RequestHandler) -> Self {
-            Self { handler }
+            Self::with_pipe_name(handler, PIPE_NAME)
+        }
+
+        pub fn with_pipe_name(handler: RequestHandler, pipe_name: impl Into<String>) -> Self {
+            Self {
+                handler,
+                pipe_name: pipe_name.into(),
+            }
         }
 
         pub async fn run(&self) -> io::Result<()> {
-            info!("IPC server listening on {}", PIPE_NAME);
+            info!("IPC server listening on {}", self.pipe_name);
 
-            let sec = PipeSecurity::new()?;
+            let sec = PipeSecurity::new(self.pipe_name.clone())?;
 
             // Pre-create the first instance so we're ready before the loop.
             let mut pending = sec.create_pipe(true)?;
@@ -192,6 +201,10 @@ mod imp {
     impl IpcServer {
         pub fn new(handler: RequestHandler) -> Self {
             Self { _handler: handler }
+        }
+
+        pub fn with_pipe_name(handler: RequestHandler, _pipe_name: impl Into<String>) -> Self {
+            Self::new(handler)
         }
 
         pub async fn run(&self) -> io::Result<()> {

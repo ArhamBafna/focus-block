@@ -97,3 +97,27 @@ jobs:
         shell: pwsh
         run: ./scripts/lint-scripts.ps1
 
+  windows-verify:
+    name: Windows service verification & Extension E2E
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Verify isolated focus-service IPC & lock flow
+        shell: pwsh
+        run: ./scripts/verify.ps1
+      - name: Install extension & E2E dependencies
+        shell: pwsh
+        run: |
+          npm ci --prefix apps/extension
+          npm run build --prefix apps/extension
+          npm ci --prefix tests/e2e
+          npx --prefix tests/e2e playwright install chromium
+      - name: Run Chrome Extension Playwright E2E
+        working-directory: tests/e2e
+        run: npx playwright test
+
