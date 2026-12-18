@@ -1,16 +1,17 @@
 use crate::AppBlockTarget;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionMode {
     Blocklist,
     Lockdown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionStatus {
     Active,
@@ -19,7 +20,7 @@ pub enum SessionStatus {
 }
 
 /// Why a session left the Active state. The only two legal exits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionEndReason {
     /// Reached its planned duration.
@@ -28,38 +29,44 @@ pub enum SessionEndReason {
     Stopped,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct TemporaryAllowRecord {
     pub id: String,
     pub domain: String,
     pub reason: String,
     pub created_at: DateTime<Utc>,
+    #[ts(type = "number")]
     pub duration_sec: u64,
     pub expires_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Session {
     pub id: Uuid,
     pub preset_id: Option<Uuid>,
     pub mode: SessionMode,
     pub started_at: DateTime<Utc>,
     pub ended_at: Option<DateTime<Utc>>,
+    #[ts(type = "number")]
     pub planned_duration_sec: u64,
     pub status: SessionStatus,
     pub blocklist_snapshot: Vec<String>,
     pub whitelist_snapshot: Vec<String>,
     #[serde(default)]
+    #[ts(as = "Option<Vec<AppBlockTarget>>", optional)]
     pub app_block_targets_snapshot: Vec<AppBlockTarget>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub scheduled_schedule_id: Option<String>,
     #[serde(default)]
+    #[ts(as = "Option<Vec<TemporaryAllowRecord>>", optional)]
     pub temporary_allows: Vec<TemporaryAllowRecord>,
     #[serde(default)]
+    #[ts(as = "Option<u32>", optional)]
     pub temp_allow_count: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Schedule {
     pub id: String,
     pub start_time: String,
@@ -71,7 +78,7 @@ pub struct Schedule {
     pub ends_on: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Preset {
     pub id: Uuid,
     pub name: String,
@@ -81,10 +88,12 @@ pub struct Preset {
     pub whitelist: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ActiveSessionView {
     pub session: Session,
+    #[ts(type = "number")]
     pub elapsed_sec: u64,
+    #[ts(type = "number | null")]
     pub remaining_sec: Option<u64>,
 }
 

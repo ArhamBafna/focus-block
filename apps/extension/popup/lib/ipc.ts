@@ -12,7 +12,11 @@
 import {
   ALL_DAYS,
   normalizeDomain,
+  type ChallengeProof,
+  type DomainEntry,
+  type ServiceHealth,
   type SessionMode,
+  type TemporaryAllowUnit,
 } from "@shared";
 import {
   storageGet,
@@ -24,7 +28,16 @@ import {
 } from "./storage";
 
 export { isMirrorSession } from "./storage";
-export { isValidStoredDomain, normalizeDomain, type SessionMode } from "@shared";
+export {
+  isValidStoredDomain,
+  normalizeDomain,
+  type ChallengeProof,
+  type DomainEntry,
+  type ServiceHealth,
+  type SessionMode,
+  type SessionStatus,
+  type TemporaryAllowUnit,
+} from "@shared";
 export { shouldTriggerStopChallenge } from "../../shared/storage-types";
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -33,8 +46,6 @@ export { shouldTriggerStopChallenge } from "../../shared/storage-types";
 // ./storage) and exposed here under the names components already import.
 
 export const APP_VERSION = "0.2.0";
-
-export type SessionStatus = "active" | "completed" | "stopped";
 
 export type Session = SessionRecord;
 export type TemporaryAllowEntry = TemporaryAllowRecord;
@@ -57,8 +68,6 @@ export interface ActiveChallengeView {
   countdown_duration_sec?: number;
 }
 
-export type TemporaryAllowUnit = "seconds" | "minutes" | "hours";
-
 export interface TemporaryAllowPrepareResult {
   attempt_id: string;
   wait_sec: number;
@@ -68,28 +77,10 @@ export interface TemporaryAllowPrepareResult {
   remaining_count: number;
 }
 
-export type ChallengeProof =
-  | { type: "countdown" }
-  | { type: "typing"; text: string }
-  | { type: "pattern"; sequence: number[] }
-  | { type: "math"; answers: { a: number; b: number; op: "mul" | "sub"; answer: number }[] }
-  | { type: "reflection"; text: string }
-  | { type: "bypass"; clicks: number };
-
 export interface StopPassView {
   token: string;
   session_id: string;
   expires_at: number;
-}
-
-export interface DomainEntry {
-  id: number;
-  domain: string;
-}
-
-export interface ServiceHealth {
-  running: boolean;
-  version: string;
 }
 
 export interface ServiceStatus {

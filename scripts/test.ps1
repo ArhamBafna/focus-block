@@ -72,6 +72,13 @@ if ($RunAll -or $isRust) {
     }
 }
 
+# 1b. UI design token check
+if ($RunAll -or $isDesktop -or $isExtension) {
+    Invoke-TestSuite -Title "WisprFlow UI Token Lint (scripts/lint-ui-tokens.ps1)" -Directory $RepoRoot -CommandBlock {
+        & "$ScriptDir\lint-ui-tokens.ps1"
+    }
+}
+
 # 2. Chrome Extension suite
 if ($RunAll -or $isExtension) {
     Invoke-TestSuite -Title "Chrome Extension (apps/extension npm test)" -Directory "$RepoRoot\apps\extension" -CommandBlock {

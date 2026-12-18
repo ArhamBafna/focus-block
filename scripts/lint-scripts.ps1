@@ -20,5 +20,20 @@ foreach ($script in $scripts) {
 if ($hasError) {
     exit 1
 }
-Write-Host "`nAll PowerShell scripts parsed successfully." -ForegroundColor Green
+
+$batchFiles = Get-ChildItem -Path "$PSScriptRoot\..\scripts" -Filter *.bat
+foreach ($bat in $batchFiles) {
+    $content = Get-Content -Path $bat.FullName -Raw
+    if ($content -match '(?i)\b(Invoke-Expression|iex)\b') {
+        Write-Host "ERROR in $($bat.Name): Invoke-Expression / embedded PowerShell is not allowed in .bat shims. Put PowerShell logic in a .ps1 file." -ForegroundColor Red
+        $hasError = $true
+    } else {
+        Write-Host "OK: $($bat.Name)" -ForegroundColor Green
+    }
+}
+
+if ($hasError) {
+    exit 1
+}
+Write-Host "`nAll scripts passed lint checks." -ForegroundColor Green
 exit 0

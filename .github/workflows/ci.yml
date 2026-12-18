@@ -82,6 +82,9 @@ jobs:
       - name: Validate PowerShell scripts syntax
         shell: pwsh
         run: ./scripts/lint-scripts.ps1
+      - name: Validate WisprFlow UI design tokens
+        shell: pwsh
+        run: ./scripts/lint-ui-tokens.ps1
 
   windows-verify:
     name: Windows service verification & Extension E2E

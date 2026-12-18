@@ -11,6 +11,7 @@ For Chrome extensions, use:
 - `.agents\skills\chrome-extension\SKILL.md`: Manifest V3 architecture, background service worker, `declarativeNetRequest` blocking rules, storage, and TypeScript/Vite build.
 
 - There are two user-facing parts: desktop app `apps/desktop/` and Chrome extension `apps/extension/`. For feature request, find which part(s) affected and change.
+- Shared IPC TypeScript types in `packages/shared/src/generated/ipc.ts` are auto-generated from `crates/focus-core/src/{protocol,session}.rs` by `cargo test -p focus-core`. Never edit `generated/ipc.ts` by hand; edit the Rust structs and re-run `cargo test -p focus-core`.
 
 ## Launch & Test Scripts
 
@@ -32,8 +33,7 @@ All runnable scripts live in `scripts/`:
 ### Script Architecture Standards
 - All shell automation logic resides in dedicated, pure `.ps1` files (e.g. `start.ps1`, `test.ps1`).
 - `.bat` files are thin shims that invoke their `.ps1` counterpart with `-ExecutionPolicy Bypass`.
-- Never embed multi-line PowerShell logic in `.bat` via `Invoke-Expression`.
-- Validate script syntax via `.\scripts\lint-scripts.ps1` (enforced in CI).
+- Validate script syntax and `.bat` shim rules via `.\scripts\lint-scripts.ps1` (enforced in CI).
 
 ## Agent skills
 

@@ -37,31 +37,34 @@ Commit: `0c7a2ee`
 * **Extension (`fast-check`):** Added [properties.test.ts](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/apps/extension/background/__tests__/properties.test.ts) testing realistic offline edits, LWW sync convergence, lock refusals, and temp-allow caps.
 * **Visual statechart:** Created [session-statechart.md](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/docs/session-statechart.md) showing the full session lifecycle from the user's perspective.
 
+### E. Triage-to-Evidence PR Template, Script & UI Token Lints, IPC Split & Typegen
+* **Triage-to-Evidence PR template:** Added [.github/pull_request_template.md](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/.github/pull_request_template.md) requiring a proof artifact and root-cause meta-loop answer on every PR.
+* **Batch `.bat` shim enforcement:** Updated [lint-scripts.ps1](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/scripts/lint-scripts.ps1) to ban `Invoke-Expression` / `iex` in `scripts/*.bat`, and removed the redundant prose rule from [AGENTS.md](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/AGENTS.md).
+* **Desktop mock IPC extraction:** Moved `handleMockRequest` and `MockRequestData` out of [ipc.ts](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/apps/desktop/src/lib/ipc.ts) into [ipc-mock.ts](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/apps/desktop/src/lib/ipc-mock.ts).
+* **Rust-to-TypeScript IPC type generation:** Added `ts-rs` to [session.rs](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/crates/focus-core/src/session.rs) and [protocol.rs](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/crates/focus-core/src/protocol.rs) so `cargo test -p focus-core` generates [generated ipc.ts](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/packages/shared/src/generated/ipc.ts), consumed via [types.ts](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/packages/shared/src/types.ts) in desktop and extension IPC layers. Documented this in [AGENTS.md](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/AGENTS.md).
+* **WisprFlow UI token linter:** Added [lint-ui-tokens.ps1](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/scripts/lint-ui-tokens.ps1) (wired into [ci.yml](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/.github/workflows/ci.yml) and [test.ps1](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/scripts/test.ps1)) banning `#000000`, raw `#ffffff` outside `--color-white` in `App.css`, CSS gradients, and raw `⚠` / `●` Unicode symbols in `.tsx`/`.css` files.
+
 ---
 
 ## 2. What Is Left To Do
 
-Ordered roughly from **highest value / lowest effort** to **larger architectural cleanups**:
+1. **Wire real `focus-native-host` into Playwright E2E (Section 2 of audit):**
+   * Currently [05-two-way-sync.spec.ts](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/tests/e2e/specs/05-two-way-sync.spec.ts) still uses [native-storage-mock.ts](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/tests/e2e/native-storage-mock.ts). Connecting Chrome's native host directly to the isolated `focus-service` pipe would close the last cross-process gap, though it requires careful Windows Registry / temp-profile isolation and pre-built Rust binaries.
 
-### Quick Wins (Small, High-Leverage)
-1. **Add a Triage-to-Evidence PR template (Section 5 of audit):**
-   * Create `.github/pull_request_template.md` requiring every PR to include:
-     * Proof artifact (screenshot, `.\scripts\verify.bat` output, or test output).
-     * *"What bad example, missing lint rule, or verification gap allowed this bug?"* (the meta-loop).
-2. **Ban `Invoke-Expression` in `.bat` files mechanically (Section 4 of audit):**
-   * Extend [lint-scripts.ps1](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/scripts/lint-scripts.ps1) to scan `scripts/*.bat` for `Invoke-Expression` / multi-line PowerShell, then remove that prose rule from [AGENTS.md](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/AGENTS.md).
-3. **Extract `handleMockRequest` out of `desktop/src/lib/ipc.ts` (Section 1 of audit):**
-   * Move the ~480-line browser `localStorage` mock (lines 181–659 of [ipc.ts](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/apps/desktop/src/lib/ipc.ts)) into a separate dev/test file so agents reading `ipc.ts` don't confuse mock logic with real IPC.
+---
 
-### Larger Cleanups (Feature-Free Week / Planned Slices)
-4. **Split the two "God files" (Section 1 of audit):**
-   * [session_manager.rs](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/service/focus-service/src/session_manager.rs) (~4,082 lines) -> split into focused modules (e.g., `session_lifecycle`, `challenges`, `temp_allow`, `schedules`, `site_lists`).
-   * [service-worker.ts](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/apps/extension/background/service-worker.ts) (~2,365 lines) -> split into focused modules (e.g., `rules`, `sync`, `schedules`, `challenges`, `temp_allow`).
-5. **Share/generate IPC types from Rust (Section 1 of audit):**
-   * Generate TypeScript types from [protocol.rs](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/crates/focus-core/src/protocol.rs) (e.g. via `ts-rs` or `schemars`) instead of hand-mirroring them in [desktop ipc.ts](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/apps/desktop/src/lib/ipc.ts) and [extension ipc.ts](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/apps/extension/popup/lib/ipc.ts).
-6. **Enforce WisprFlow UI tokens mechanically (Section 1 & 4 of audit):**
-   * Add a lint/style check banning `#000000`, `#ffffff`, purple gradients, and raw Unicode warning symbols (`⚠`, `●`) in `.tsx`/`.css` files.
-7. **Wire real `focus-native-host` into Playwright E2E (Section 2 of audit):**
-   * Currently [05-two-way-sync.spec.ts](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/tests/e2e/specs/05-two-way-sync.spec.ts) still uses [native-storage-mock.ts](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/tests/e2e/native-storage-mock.ts). Connecting Chrome's native host directly to the isolated `focus-service` pipe would close the last cross-process gap.
-8. **Optional ablation test on `graphify`-first rule (Section 4 of audit):**
-   * Compare agent speed/accuracy with vs. without the `graphify` pre-read rule on 2 representative tasks.
+## 3. To Do Later
+
+These items are intentionally deferred for a dedicated cleanup or experiment pass. Any agent picking them up should follow the exact scope and verification rules below:
+
+1. **Split the two "God files" (Zero-Behavior-Change Structural Refactor):**
+   * **Files:**
+     * [session_manager.rs](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/service/focus-service/src/session_manager.rs) (~4,082 lines) -> split into focused submodules (`session_lifecycle`, `challenges`, `temp_allow`, `schedules`, `site_lists`) under `service/focus-service/src/session_manager/`.
+     * [service-worker.ts](file:///C:/Users/bafna_sb19qr0/Desktop/Projects/focus-block/apps/extension/background/service-worker.ts) (~2,365 lines) -> split into focused modules (`rules`, `sync`, `schedules`, `challenges`, `temp_allow`) under `apps/extension/background/`.
+   * **Constraint:** This must be a 100% pure structural refactor with **zero behavior change**. Keep all public exports, IPC command semantics, Chrome message/alarm handlers, and edge-case behavior identical.
+   * **Verification:** `cargo test --workspace`, `apps/extension` `npm test`, `.\scripts\verify.bat`, and Playwright E2E (`tests/e2e`) must all pass unchanged.
+
+2. **Optional ablation test on the `graphify`-first rule:**
+   * **Goal:** Measure whether requiring `graphify query` before `Read`/`Grep`/`Glob` in `AGENTS.md` actually improves agent speed, token/tool efficiency, or answer accuracy.
+   * **Method:** Pick 2 representative codebase tasks (for example: tracing a desktop UI button to its `focus-service` handler, and tracing a setting from UI to SQLite persistence). Run two fresh agent sessions per task — one with the `graphify`-first rule active, and one with it removed — and compare wall-clock duration, number of file reads/tool calls, and final answer accuracy.
+   * **Decision rule:** Keep the `graphify`-first rule only if it measurably wins on speed, cost, or accuracy; otherwise simplify or remove it.

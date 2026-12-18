@@ -1,6 +1,7 @@
 use crate::{Preset, Schedule, Session, SessionMode, TemporaryAllowRecord};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use uuid::Uuid;
 
 pub const PIPE_NAME: &str = r"\\.\pipe\focusblock";
@@ -9,13 +10,13 @@ fn default_stop_challenge_lockdown() -> bool {
     true
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ChallengePass {
     pub token: String,
     pub session_id: Uuid,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ChallengePassView {
     pub token: String,
     pub session_id: Uuid,
@@ -31,13 +32,13 @@ impl From<ChallengePassView> for ChallengePass {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct SessionStarted {
     pub challenge_pass: Option<ChallengePassView>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum StopChallengeType {
     Countdown,
@@ -51,7 +52,7 @@ fn default_countdown_duration_sec() -> Option<u32> {
     Some(30)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct StopChallengeView {
     pub challenge_id: String,
     pub session_id: Uuid,
@@ -59,36 +60,40 @@ pub struct StopChallengeView {
     pub minted_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
     #[serde(default = "default_countdown_duration_sec")]
+    #[ts(optional = nullable)]
     pub countdown_duration_sec: Option<u32>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum MathChallengeOp {
     Mul,
     Sub,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct MathChallengeAnswer {
+    #[ts(type = "number")]
     pub a: i64,
+    #[ts(type = "number")]
     pub b: i64,
     pub op: MathChallengeOp,
+    #[ts(type = "number")]
     pub answer: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ChallengeProof {
     Countdown,
     Typing { text: String },
-    Pattern { sequence: Vec<i64> },
+    Pattern { #[ts(type = "number[]")] sequence: Vec<i64> },
     Math { answers: Vec<MathChallengeAnswer> },
     Reflection { text: String },
-    Bypass { clicks: i64 },
+    Bypass { #[ts(type = "number")] clicks: i64 },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum TemporaryAllowUnit {
     Seconds,
@@ -96,9 +101,10 @@ pub enum TemporaryAllowUnit {
     Hours,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct TemporaryAllowPrepareResult {
     pub attempt_id: String,
+    #[ts(type = "number")]
     pub wait_sec: u64,
     pub ready_at: DateTime<Utc>,
     pub used_count: u32,
@@ -106,12 +112,12 @@ pub struct TemporaryAllowPrepareResult {
     pub remaining_count: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct TemporaryAllowList {
     pub temporary_allows: Vec<TemporaryAllowRecord>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct PolicyTemporaryAllow {
     pub domain: String,
     pub expires_at: DateTime<Utc>,
@@ -311,7 +317,7 @@ impl<'de> Deserialize<'de> for IpcRequest {
 }
 
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "status")]
 pub enum IpcResponse {
     Ok { data: ResponseData },
@@ -322,7 +328,7 @@ pub enum IpcResponse {
 // including empty list replies such as `Domains([])`, `Presets([])`, and
 // `Sessions([])`—serializes to a distinct wire shape and cannot decode as
 // another variant.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum ResponseData {
     Unit(()),
@@ -341,16 +347,17 @@ pub enum ResponseData {
     SessionStarted(SessionStarted),
     StopChallenge(StopChallengeView),
     ChallengePass(ChallengePassView),
-    Id(i64),
+    Id(#[ts(type = "number")] i64),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ScheduleList {
     pub schedules: Vec<Schedule>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct DomainEntry {
+    #[ts(type = "number")]
     pub id: i64,
     pub domain: String,
 }
@@ -358,7 +365,7 @@ pub struct DomainEntry {
 /// An application identity selected for service-side blocking.
 ///
 /// `Executable` is an exact Win32 image path, and `Package` is a Windows package family name (PFN).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AppBlockTarget {
     Executable { path: String },
@@ -415,19 +422,20 @@ impl AppBlockTarget {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct AppBlockEntry {
+    #[ts(type = "number")]
     pub id: i64,
     pub target: AppBlockTarget,
 }
 
 /// List of application blocking targets returned by `ListAppBlockTargets`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct AppBlockTargetList {
     pub targets: Vec<AppBlockEntry>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscoveredApp {
     pub display_name: String,
@@ -436,7 +444,7 @@ pub struct DiscoveredApp {
     pub category: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct AppSettings {
     pub os_allowlist_enabled: bool,
     #[serde(default = "default_stop_challenge_lockdown")]
@@ -457,7 +465,7 @@ impl Default for AppSettings {
 
 /// Exact persisted policy for Chrome and other service consumers. The desktop UI
 /// is never the enforcement authority.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct BlockingPolicySnapshot {
     pub active: bool,
     pub mode: Option<SessionMode>,
@@ -470,21 +478,24 @@ pub struct BlockingPolicySnapshot {
     pub version: String,
     pub expires_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ServiceHealth {
     pub running: bool,
     pub version: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct BlockedAppEvent {
     pub app_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub executable_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub package_family_name: Option<String>,
     pub timestamp: DateTime<Utc>,
     pub count: u32,
@@ -493,7 +504,7 @@ pub struct BlockedAppEvent {
 /// Which mechanism is currently enforcing app blocking. A machine where the
 /// kernel process-start subscription failed looks identical to a healthy one in
 /// the UI unless the service reports this, so it is part of the status reply.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum EnforcementMode {
     /// Nothing is being enforced: no active session, or no app targets.
@@ -507,13 +518,15 @@ pub enum EnforcementMode {
     PollingFallback,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ServiceStatus {
     pub health: ServiceHealth,
     pub active_session: Option<crate::ActiveSessionView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
     pub last_blocked_app: Option<BlockedAppEvent>,
     #[serde(default)]
+    #[ts(as = "Option<EnforcementMode>", optional)]
     pub enforcement_mode: EnforcementMode,
 }
 
@@ -1018,5 +1031,61 @@ mod tests {
         let roundtrip: DiscoveredApp =
             serde_json::from_value(json).expect("deserialize discovered app");
         assert_eq!(roundtrip, app);
+    }
+
+    #[test]
+    fn generate_typescript_ipc_types() {
+        let cfg = ts_rs::Config::default();
+        let decls = [
+            SessionMode::decl(&cfg),
+            crate::SessionStatus::decl(&cfg),
+            TemporaryAllowRecord::decl(&cfg),
+            Session::decl(&cfg),
+            Schedule::decl(&cfg),
+            Preset::decl(&cfg),
+            crate::ActiveSessionView::decl(&cfg),
+            ChallengePass::decl(&cfg),
+            ChallengePassView::decl(&cfg),
+            SessionStarted::decl(&cfg),
+            StopChallengeType::decl(&cfg),
+            StopChallengeView::decl(&cfg),
+            MathChallengeOp::decl(&cfg),
+            MathChallengeAnswer::decl(&cfg),
+            ChallengeProof::decl(&cfg),
+            TemporaryAllowUnit::decl(&cfg),
+            TemporaryAllowPrepareResult::decl(&cfg),
+            TemporaryAllowList::decl(&cfg),
+            PolicyTemporaryAllow::decl(&cfg),
+            ScheduleList::decl(&cfg),
+            DomainEntry::decl(&cfg),
+            AppBlockTarget::decl(&cfg),
+            AppBlockEntry::decl(&cfg),
+            AppBlockTargetList::decl(&cfg),
+            DiscoveredApp::decl(&cfg),
+            AppSettings::decl(&cfg),
+            BlockingPolicySnapshot::decl(&cfg),
+            ServiceHealth::decl(&cfg),
+            BlockedAppEvent::decl(&cfg),
+            EnforcementMode::decl(&cfg),
+            ServiceStatus::decl(&cfg),
+            ResponseData::decl(&cfg),
+            IpcResponse::decl(&cfg),
+        ];
+
+        let mut content = String::from(
+            "// AUTO-GENERATED by `cargo test -p focus-core` from `crates/focus-core/src/{protocol,session}.rs`.\n// Do not edit by hand.\n\n",
+        );
+        for decl in decls {
+            content.push_str("export ");
+            content.push_str(&decl);
+            content.push_str("\n\n");
+        }
+
+        let out_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/shared/src/generated/ipc.ts");
+        if let Some(parent) = out_path.parent() {
+            std::fs::create_dir_all(parent).expect("create generated dir");
+        }
+        std::fs::write(&out_path, content).expect("write generated ipc.ts");
     }
 }
